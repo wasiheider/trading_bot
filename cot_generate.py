@@ -449,11 +449,11 @@ def analysis_text(sym, d):
         parts.append("Both sources neutral -- no COT directional edge.")
 
     if isinstance(s1i, int) and s1i <= 5:
-        parts.append(f"CFTC IDX={s1i} near historical bearish extreme -- crowd very one-sided short; "
-                     f"contrarian squeeze risk is elevated.")
+        parts.append(f"Hedge funds (CFTC IDX={s1i}) at an extreme short -- context only; "
+                     f"the lean comes from Commercials.")
     elif isinstance(s1i, int) and s1i >= 95:
-        parts.append(f"CFTC IDX={s1i} near historical bullish extreme -- crowd fully positioned long; "
-                     f"exhaustion or reversal risk elevated.")
+        parts.append(f"Hedge funds (CFTC IDX={s1i}) at an extreme long -- context only; "
+                     f"the lean comes from Commercials.")
 
     if isinstance(s2i, int) and has2 and s2i <= 5:
         parts.append(f"Non-Commercial IDX={s2i} also at bearish extreme -- broad spec group maximally short.")
@@ -999,12 +999,15 @@ def build_pdf(result, today, next_date_str, latest_report_date):
                   and "diverge" in analysis_text(sym, result[sym]).lower()]
 
     themes = []
+    # Hedge-fund (Source 1: Leveraged Funds / Managed Money) extremes -- crowd context
+    # only. Relabeled 2026-12-11 (user): the old "squeeze / exhaustion risk" wording read
+    # like a lean from hedge funds alone, which the COT rule never allows.
     if extremes:
-        themes.append(f"<b>Extreme bearish positioning (IDX <=5):</b> {', '.join(extremes)} -- "
-                      f"crowd very one-sided; contrarian squeeze risk elevated.")
+        themes.append(f"<b>Hedge funds at an extreme short (IDX <=5):</b> {', '.join(extremes)} -- "
+                      f"context only; the lean comes from Commercials.")
     if tops:
-        themes.append(f"<b>Extreme bullish positioning (IDX >=95):</b> {', '.join(tops)} -- "
-                      f"crowd fully long; exhaustion risk elevated.")
+        themes.append(f"<b>Hedge funds at an extreme long (IDX >=95):</b> {', '.join(tops)} -- "
+                      f"context only; the lean comes from Commercials.")
     if setups:
         themes.append("<b>COT setups (lean with Commercials):</b> "
                       + ", ".join(f"{s} ({setup_of(result[s])['signal']})" for s in setups)
