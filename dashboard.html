@@ -1210,6 +1210,15 @@ function renderCOT(items) {
     } else {
       alignHtml += `<div style="font-size:10px;color:var(--t3);margin-top:3px;font-weight:700;letter-spacing:.5px">No COT edge</div>`;
     }
+    // 3-year watch line (2026-12-11, user request): same rule on a 156-week
+    // lookback. Watch only -- the lean above (10-year) still decides. Shown
+    // only when the 3-year rule finds a setup the 10-year one doesn't.
+    const s3 = item.cot_setup_3y, i3 = item.idx_3y;
+    if (s3 && s3.signal && (!st || st.signal !== s3.signal)) {
+      const c3 = s3.signal === 'Bullish' ? '#26a69a' : '#ef5350';
+      alignHtml += `<div style="font-size:10px;color:${c3};margin-top:3px;font-weight:700;letter-spacing:.5px;opacity:.85">◇ WATCH: ${s3.signal.toUpperCase()} on 3-yr lookback (not a lean)</div>
+        <div style="font-size:9.5px;color:var(--t2);margin-top:1px">3-yr IDX: Comm ${i3.comm} · Hedge funds ${i3.hf} · NonComm ${i3.nc} · Retail ${i3.retail}</div>`;
+    }
 
     // Commercial / Asset Manager / Retail cohorts row — upgraded 2026-09-22
     // from a bias-only Commercial/Retail line to all 3 remaining cohorts

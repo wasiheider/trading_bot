@@ -233,6 +233,29 @@ def _comm_retail_breakdown(leg_rows, invert):
     }
 
 
+WATCH_3Y_WEEKS = 156
+
+
+def _watch_3y(leg_rows, hf_idx, invert):
+    """3-year reading (added 2026-12-11, user request): the same cot_setup() rule
+    on Commercial / Non-Commercial / Retail indexes rescaled over the last 156
+    weekly Legacy rows (Larry Williams' standard lookback) instead of the full
+    ~10-year Tradingster history. Hedge funds keep their usual ~70-week index.
+    WATCH ONLY: the lean still comes from cot_setup (10-year). The dashboard shows
+    this as a watch line when the 3-year rule finds a setup the 10-year one doesn't."""
+    if len(leg_rows) < 4:
+        return None, None
+    rows = leg_rows[-WATCH_3Y_WEEKS:]
+    def idx(prefix):
+        nets = [int(r.get(prefix + "_Positions_Long_All") or 0) - int(r.get(prefix + "_Positions_Short_All") or 0)
+                for r in rows]
+        i = _cot_index(nets)[-1]
+        return 100 - i if invert else i
+    idx3 = {"comm": idx("Commercial"), "nc": idx("Noncommercial"), "retail": idx("Nonreportable"),
+            "hf": hf_idx, "weeks": len(rows)}
+    return idx3, cot_setup(idx3["comm"], hf_idx, idx3["nc"], idx3["retail"])
+
+
 def _smart_money_score(item):
     """Weighted composite of Commercial / Asset Manager / Leveraged Funds
     (or Managed Money, for GOLD/SILVER/CRUDE) COT index vs. Retail's own
@@ -482,6 +505,7 @@ def build_payload():
         # the weekly trading plan read this field.
         item["cot_setup"] = cot_setup(item.get("comm_idx"), item.get("cot_idx"), item.get("leg_idx"),
                                       item.get("retail_idx"))
+        item["idx_3y"], item["cot_setup_3y"] = _watch_3y(leg_rows, idx, invert)
 
         if sym in oanda_pos:
             long_pct, short_pct = oanda_pos[sym]
@@ -560,6 +584,7 @@ def build_payload():
         # the weekly trading plan read this field.
         item["cot_setup"] = cot_setup(item.get("comm_idx"), item.get("cot_idx"), item.get("leg_idx"),
                                       item.get("retail_idx"))
+        item["idx_3y"], item["cot_setup_3y"] = _watch_3y(leg_rows, idx, False)
 
         if sym == "CRUDE" and eia_now is not None:
             change = eia_now - eia_prev

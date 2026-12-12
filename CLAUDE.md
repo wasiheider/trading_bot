@@ -130,6 +130,7 @@ User: "we never follow retail or hedge funds. we look for extremes when Commerci
 - **Bullish setup:** Commercial COT Index >= 80 and hedge funds (Leveraged Funds/Managed Money OR Non-Commercial) and/or Retail <= 20. Mirror for Bearish (<= 20 vs >= 80). Lean with the Commercials.
 - **Anything else: no COT edge.** Hedge-fund/retail direction, covering streaks, CONFIRMED badges and the Smart Money Score are context only, never a lean. No "conflicted"/"split" categories.
 Change thresholds only in `cot_rules.py` (EXTREME_HI / EXTREME_LO).
+- **3-year watch line (2026-12-11, user request):** `cot_fetch.py` `_watch_3y()` adds `idx_3y` and `cot_setup_3y` to `/cot` -- the same rule with Commercial / Non-Commercial / Retail rescaled over the last 156 Legacy weeks (hedge funds unchanged, ~70 weeks). The dashboard card shows "WATCH: <signal> on 3-yr lookback (not a lean)" only when it finds a setup the 10-year `cot_setup` doesn't. **Watch only -- `cot_setup` (10-year) still decides every lean** in the dashboard, breakdown PDF and trading plan.
 
 ## Strategy — v5 (retired 2026-09-28, kept for reference)
 
