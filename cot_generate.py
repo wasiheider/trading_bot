@@ -527,7 +527,45 @@ def setup_of(d):
     return cot_setup(d.get("comm_idx"), d.get("s1_idx"), d.get("s2_idx"), d.get("retail_idx"))
 
 
+WATCH_3Y_WEEKS = 156
+
+
+def watch_3y(lr, s1_idx, is_inv):
+    """3-year watch reading (user request 2026-12-11): the same rule with Commercial /
+    Non-Commercial / Retail rescaled over the last 156 Legacy weeks instead of ~10 years
+    (hedge funds keep their ~70-week index). Mirrors cot_fetch._watch_3y. WATCH ONLY:
+    setup_of() (10-year) still decides every lean."""
+    rows = lr[-WATCH_3Y_WEEKS:]
+    def idx(prefix):
+        nets = [int(r.get(prefix + "_Positions_Long_All") or 0) - int(r.get(prefix + "_Positions_Short_All") or 0)
+                for r in rows]
+        i = cot_index(nets)[-1]
+        return 100 - i if is_inv else i
+    i3 = {"comm": idx("Commercial"), "nc": idx("Noncommercial"), "retail": idx("Nonreportable"), "hf": s1_idx}
+    return i3, cot_setup(i3["comm"], s1_idx if isinstance(s1_idx, int) else None, i3["nc"], i3["retail"])
+
+
+def watch_of(d):
+    """The 3-year setup, only when it differs from the 10-year one (else None)."""
+    s3 = d.get("setup_3y"); st = setup_of(d)
+    if s3 and (not st or st["signal"] != s3["signal"]):
+        return s3
+    return None
+
+
+def watch_text(d):
+    s3 = watch_of(d)
+    if not s3: return ""
+    i3 = d["idx_3y"]
+    return (f" <i>Watch: {s3['signal']} setup on the 3-year lookback (Comm {i3['comm']}, hedge funds {i3['hf']}, "
+            f"NonComm {i3['nc']}, Retail {i3['retail']}). Not a lean.</i>")
+
+
 def this_week_text(sym, d):
+    return _this_week_text(sym, d) + watch_text(d)
+
+
+def _this_week_text(sym, d):
     st = setup_of(d)
     if st:
         side, other = ("long", "short") if st["signal"] == "Bullish" else ("short", "long")
@@ -975,6 +1013,11 @@ def build_pdf(result, today, next_date_str, latest_report_date):
     if waiting:
         themes.append("<b>Commercials at an extreme, other side not stretched yet (watch):</b> "
                       + ", ".join(f"{s} (Commercials {commercials_waiting(result[s].get('comm_idx'))})" for s in waiting) + ".")
+    watch3 = [sym for sym in ORDER if sym in result and watch_of(result[sym])]
+    if watch3:
+        themes.append("<b>3-year watch (context only, not a lean):</b> "
+                      + ", ".join(f"{s} ({watch_of(result[s])['signal']})" for s in watch3)
+                      + " -- a setup on a 3-year (156-week) lookback but not on the 10-year range the lean uses.")
     if diverge:
         themes.append(f"<b>Diverging sources (watch closely):</b> {', '.join(diverge)}.")
     if ts_diverge:
@@ -1138,6 +1181,7 @@ def main():
         result[sym]["alignment"]= alignment(result[sym]["s1_bias"], result[sym]["s2_bias"])
         result[sym].update(comm_retail_breakdown(lr, is_inv))
         result[sym]["score"], result[sym]["score_1wk"] = smart_money_score(result[sym])
+        result[sym]["idx_3y"], result[sym]["setup_3y"] = watch_3y(lr, result[sym]["s1_idx"], is_inv)
 
     # ── Third-source checks ───────────────────────────────────────────────────
     for sym, (long_pct, short_pct) in oanda_pos.items():
