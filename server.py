@@ -2,12 +2,12 @@ import db
 db.init_db()  # must run before risk import triggers module-level state load
 
 from flask import Flask, request, jsonify, send_file, Response
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import json
 import pytz
 
-from config import PAPER_WEBHOOK_TOKEN, PAPER_ACCOUNT_SIZE, MID_BOS_LONG_FILTER_ENABLED, MID_BOS_LONG_MIN_MID_DIST_PCT, RISK_PER_TRADE, MID_CONT_RISK_PER_TRADE
+from config import PAPER_WEBHOOK_TOKEN, PAPER_ACCOUNT_SIZE, MID_BOS_LONG_FILTER_ENABLED, MID_BOS_LONG_MIN_MID_DIST_PCT, RISK_PER_TRADE, MID_CONT_RISK_PER_TRADE, STALE_OPEN_HOURS
 from risk import (
     check_paper_risk,
     paper_state,
@@ -88,6 +88,7 @@ def _sync_oanda_on_startup():
     """On every startup, add any OANDA open positions missing from the DB."""
     try:
         open_trades = oanda.get_all_open_trades()
+        known = db.known_oanda_ids()
         for t in open_trades:
             oanda_instrument = t.get("instrument", "")
             bot_instrument   = _OANDA_REVERSE_MAP.get(oanda_instrument)
@@ -96,7 +97,14 @@ def _sync_oanda_on_startup():
             units     = float(t.get("currentUnits", 0))
             direction = "LONG" if units > 0 else "SHORT"
             trade_id  = t.get("id")
-            if db.get_oanda_trade_id(bot_instrument, direction):
+            if str(trade_id) in known:
+                continue
+            # A pending order that filled later has an OPEN row with no OANDA id:
+            # link it instead of adding a second row (NZDUSD 349/350/352, 10/2026).
+            row = db.get_open_row(bot_instrument, direction)
+            if row and not row.get("oanda_trade_id"):
+                db.set_oanda_trade_id(row["id"], trade_id)
+                print(f"[startup] Linked OANDA trade {trade_id} to row {row['id']}", flush=True)
                 continue
             open_time = t.get("openTime", "")[:16].replace("T", " ")
             db.append_trade({
@@ -119,7 +127,90 @@ def _sync_oanda_on_startup():
 
     # Close stale OPEN records for log-only instruments (no OANDA trade ID, unresolvable)
     forex_instruments = set(oanda.INSTRUMENT_MAP.keys())
-    db.close_stale_non_forex_opens(forex_instruments)
+    db.close_stale_non_forex_opens(forex_instruments, min_age_hours=STALE_OPEN_HOURS)
+
+    try:
+        reconcile_oanda_trades()
+    except Exception as e:
+        print(f"[startup] OANDA reconcile failed: {e}", flush=True)
+
+
+def _full_position_pnl(row, event, price):
+    """PNL of the whole position from the stored entry and size.
+
+    Pine reports only the LAST closed leg, so a range_rev stop-out (90% / 10% legs)
+    arrived as about a tenth of the real loss. None when it can't be computed.
+    """
+    from risk import PAPER_INSTRUMENT_CONFIG
+    cfg = PAPER_INSTRUMENT_CONFIG.get((row.get("instrument") or "").upper())
+    try:
+        entry, lots, price = float(row["price"]), float(row["lot_size"]), float(price)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not cfg:
+        return None
+    sign = 1 if row["direction"].upper() == "LONG" else -1
+    usd = lambda px: sign * (px - entry) / cfg["pip_size"] * cfg["pip_value"] * lots
+    # TP1 and TP2 in the same bar: 90% closed at TP1, the runner at TP2.
+    if event == "tp2_hit" and row.get("tp1") and row.get("tp2"):
+        return 0.9 * usd(float(row["tp1"])) + 0.1 * usd(price)
+    return usd(price)
+
+
+def _closed_oanda_pnl(trade_id):
+    """realizedPL if OANDA already closed this trade (e.g. its own stop), else None."""
+    try:
+        t = oanda.get_trade(trade_id)
+        if t.get("state") == "CLOSED":
+            return float(t.get("realizedPL", 0) or 0)
+    except Exception as e:
+        print(f"[oanda] Could not read trade {trade_id}: {e}", flush=True)
+    return None
+
+
+def _find_oanda_fill(row):
+    """The OANDA trade opened by this row's pending order, or None."""
+    # created_at is naive UTC; OANDA times are RFC3339 UTC with nanoseconds.
+    start = row["created_at"] - timedelta(minutes=2)
+    end   = row["created_at"] + timedelta(hours=30)   # orders are good-for-day
+    for t in oanda.get_recent_trades(row["instrument"]):
+        units  = float(t.get("initialUnits", 0))
+        opened = datetime.strptime(t["openTime"][:19], "%Y-%m-%dT%H:%M:%S")
+        if (units > 0) == (row["direction"].upper() == "LONG") and start <= opened <= end \
+                and abs(abs(units) - float(row["lot_size"] or 0)) <= 1:
+            return t
+    return None
+
+
+def reconcile_oanda_trades():
+    """Match OPEN forex rows to OANDA (startup + hourly).
+
+    A trade OANDA closed on its own stop, or a pending order that expired, must not
+    stay OPEN here: has_open_trade() would block every new signal on that pair.
+    """
+    for row in db.load_trades():
+        if row.get("result") != "OPEN" or row["instrument"].upper() not in oanda.INSTRUMENT_MAP:
+            continue
+        try:
+            if row.get("oanda_trade_id"):
+                t = oanda.get_trade(row["oanda_trade_id"])
+            else:
+                t = _find_oanda_fill(row)
+                if t:
+                    db.set_oanda_trade_id(row["id"], t["id"])
+                elif datetime.utcnow() - row["created_at"] > timedelta(hours=30):
+                    if db.resolve_if_open(row["id"], "FAILED", 0):
+                        send_telegram(f"{_MASCOT}\n⚪ <b>Order expired unfilled</b>\n<code>{row['instrument']} {row['direction']}</code>")
+                    continue
+            if not t or t.get("state") != "CLOSED":
+                continue
+            pnl = float(t.get("realizedPL", 0) or 0)
+            if db.resolve_if_open(row["id"], "TP1" if pnl > 0 else "SL", pnl):
+                update_paper_outcome(won=pnl > 0, pnl=pnl)
+                print(f"[reconcile] Row {row['id']} closed at OANDA, PNL {pnl:.2f}", flush=True)
+                send_telegram(f"{_MASCOT}\n🔁 <b>Closed at OANDA</b>\n<code>{row['instrument']} {row['direction']}</code>\nP&L: <code>${pnl:+.2f}</code>")
+        except Exception as e:
+            print(f"[reconcile] Row {row['id']} failed: {e}", flush=True)
 
 
 app = Flask(__name__)
@@ -346,7 +437,16 @@ def handle_paper_lifecycle(data, event):
     pine_pnl   = data.get("pnl")
     lot_size   = data.get("lot_size")
 
-    oanda_trade_id = db.get_oanda_trade_id(instrument, direction)
+    row = db.get_open_row(instrument, direction)
+    oanda_trade_id = (row or {}).get("oanda_trade_id")
+    if row and not oanda_trade_id and instrument.upper() in oanda.INSTRUMENT_MAP:
+        try:
+            fill = _find_oanda_fill(row)
+            if fill:
+                oanda_trade_id = fill["id"]
+                db.set_oanda_trade_id(row["id"], oanda_trade_id)
+        except Exception as e:
+            print(f"[oanda] Could not match row {row['id']}: {e}", flush=True)
     if not oanda_trade_id and instrument.upper() in oanda.INSTRUMENT_MAP:
         try:
             open_trade = oanda.get_open_trade(instrument, direction)
@@ -364,8 +464,15 @@ def handle_paper_lifecycle(data, event):
             print(f"[oanda] Closed trade {oanda_trade_id} ({event}), PNL: ${oanda_pnl:.2f}", flush=True)
         except Exception as e:
             print(f"[oanda] ERROR closing trade {oanda_trade_id}: {e}", flush=True)
+            oanda_pnl = _closed_oanda_pnl(oanda_trade_id)   # its own stop usually got there first
+            if oanda_pnl is None:
+                send_telegram(f"{_MASCOT}\n🔴 <b>OANDA CLOSE FAILED</b>\n<code>{instrument} {direction}</code> trade {oanda_trade_id} may still be open")
 
-    final_pnl = oanda_pnl if oanda_pnl is not None else pine_pnl
+    final_pnl = oanda_pnl
+    if final_pnl is None and row and (row.get("setup") or "").lower() == "range_rev":
+        final_pnl = _full_position_pnl(row, event, price)
+    if final_pnl is None:
+        final_pnl = pine_pnl
 
     locally_tracked = bool(oanda_trade_id) or db.has_open_trade(instrument, direction, include_unknown=True)
     # time_exit (v7, 2026-10-08): Pine closed a trade still open after its max
@@ -480,7 +587,7 @@ def state():
     try:
         for t in db.load_trades():
             res = t.get("result", "OPEN")
-            if res in ("OPEN", "UNKNOWN"):
+            if res in ("OPEN", "UNKNOWN", "FAILED", "DUPLICATE"):
                 continue
             m = _setup_to_model(t.get("setup", ""))
             model_stats[m]["trades"] += 1

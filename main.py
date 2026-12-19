@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 import functools
 import pytz
 
+from config import STALE_OPEN_HOURS
 from risk import reset_paper_daily, reset_paper_weekly, paper_state
 from notifier import send_telegram
 
@@ -116,9 +117,14 @@ def heartbeat():
 def purge_stale_non_forex_opens():
     import oanda
     forex_instruments = set(oanda.INSTRUMENT_MAP.keys())
-    deleted = db.delete_stale_non_forex_opens(forex_instruments, min_age_hours=120)
+    deleted = db.delete_stale_non_forex_opens(forex_instruments, min_age_hours=STALE_OPEN_HOURS)
     if deleted:
         log(f"[scheduler] Purged {deleted} stale non-forex OPEN/UNKNOWN trade(s)")
+
+
+def reconcile_oanda():
+    from server import reconcile_oanda_trades
+    reconcile_oanda_trades()
 
 
 def _safe(job):
@@ -140,6 +146,7 @@ def run_scheduler():
     schedule.every().day.at("21:00").do(_safe(v7_scorecard))
     schedule.every().hour.do(_safe(heartbeat))
     schedule.every(6).hours.do(_safe(purge_stale_non_forex_opens))
+    schedule.every().hour.do(_safe(reconcile_oanda))
 
     log("Scheduler started — midnight reset 00:00 CT | weekly summary Fri 15:50 CT | v7 scorecard Fri 16:00 CT | heartbeat hourly | stale-open purge every 6h")
 

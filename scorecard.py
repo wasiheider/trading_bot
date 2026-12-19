@@ -38,7 +38,7 @@ def _planned_risk(setup: str) -> float:
 
 
 def _stats(trades: list) -> dict:
-    closed = [t for t in trades if (t.get("result") or "") not in ("", "OPEN", "UNKNOWN", "FAILED")]
+    closed = [t for t in trades if (t.get("result") or "") not in ("", "OPEN", "UNKNOWN", "FAILED", "DUPLICATE")]
     wins   = [t for t in closed if "TP" in (t.get("result") or "")]
     pnl    = sum(t.get("pnl") or 0 for t in closed)
     r_vals = [(t.get("pnl") or 0) / _planned_risk((t.get("setup") or "").lower()) for t in closed]

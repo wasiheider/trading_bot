@@ -210,6 +210,18 @@ def get_open_trade(instrument: str, direction: str) -> dict | None:
     return None
 
 
+def get_trade(trade_id: str) -> dict:
+    """Return one trade (open or closed) by its OANDA trade ID."""
+    return _request("GET", f"/v3/accounts/{OANDA_ACCOUNT_ID}/trades/{trade_id}").get("trade", {})
+
+
+def get_recent_trades(instrument: str, count: int = 50) -> list:
+    """Return the latest trades (open and closed) for a bot instrument, newest first."""
+    oanda_instrument = INSTRUMENT_MAP[instrument.upper()]
+    resp = _request("GET", f"/v3/accounts/{OANDA_ACCOUNT_ID}/trades?state=ALL&instrument={oanda_instrument}&count={count}")
+    return resp.get("trades", [])
+
+
 def get_all_open_trades() -> list:
     """Return all open trades on the OANDA account."""
     resp = _request("GET", f"/v3/accounts/{OANDA_ACCOUNT_ID}/openTrades")

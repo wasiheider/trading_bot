@@ -108,10 +108,48 @@ def init_db():
     cur.execute("INSERT INTO bot_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     cur.execute("INSERT INTO cot_cache (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     cur.execute("INSERT INTO earnings_cache (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    _migrate_20261219_rev_losses(cur)
     conn.commit()
     cur.close()
     conn.close()
     print("[db] Database initialized", flush=True)
+
+
+def _migrate_20261219_rev_losses(cur):
+    """One-time ledger correction (2026-12-19), in init_db's transaction.
+
+    Range-reversal stop-outs were booked at the last closed Pine leg (10% of the
+    position) instead of the full loss. Values below are OANDA's realizedPL.
+    Rows 350 and 352 are both duplicates of row 349 (OANDA trade 461), which was
+    left OPEN and blocked every later NZDUSD signal.
+    """
+    cur.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT NOW())")
+    cur.execute("INSERT INTO migrations (name) VALUES ('20261219_rev_losses') ON CONFLICT DO NOTHING")
+    if cur.rowcount == 0:
+        return
+    # id: (instrument, old result, old pnl, new result, new pnl, OANDA trade id)
+    fixes = {
+        349: ("NZDUSD", "OPEN",   0.0,    "SL",        -568.7990, "461"),
+        350: ("NZDUSD", "SL",   -51.0612, "DUPLICATE",    0.0,    "461"),
+        352: ("NZDUSD", "SL",   -49.9352, "DUPLICATE",    0.0,    "461"),
+        353: ("EURUSD", "SL",   -49.9738, "SL",        -612.3222, "481"),
+        355: ("EURUSD", "SL",   -49.9218, "SL",        -564.9621, "492"),
+        361: ("EURUSD", "SL",  -500.8316, "SL",        -571.9306, "499"),
+    }
+    cur.execute("SELECT id, instrument, result, pnl FROM trades WHERE id = ANY(%s)", (list(fixes),))
+    rows = {r[0]: r for r in cur.fetchall()}
+    for tid, (inst, old_res, old_pnl, _, _, _) in fixes.items():
+        r = rows.get(tid)
+        if not r or r[1] != inst or r[2] != old_res or abs((r[3] or 0) - old_pnl) > 0.01:
+            print(f"[db] Migration 20261219 skipped: row {tid} is {r}, not as expected", flush=True)
+            return
+    for tid, (_, _, _, new_res, new_pnl, oid) in fixes.items():
+        cur.execute("UPDATE trades SET result = %s, pnl = %s, oanda_trade_id = %s WHERE id = %s",
+                    (new_res, new_pnl, oid, tid))
+    delta = sum(f[4] - f[2] for f in fixes.values())
+    # The NZDUSD loss was counted twice (350 and 352); it is one loss.
+    cur.execute("UPDATE bot_state SET account_balance = account_balance + %s, total_losses = total_losses - 1 WHERE id = 1", (delta,))
+    print(f"[db] Migration 20261219 applied: balance {delta:+.2f}, total_losses -1", flush=True)
 
 
 # ── Trade CRUD ─────────────────────────────────────────────
@@ -207,6 +245,54 @@ def get_oanda_trade_id(instrument: str, direction: str):
     cur.close()
     conn.close()
     return row[0] if row else None
+
+
+def get_open_row(instrument: str, direction: str):
+    """Newest OPEN/UNKNOWN row for this instrument and direction, or None."""
+    conn = get_conn()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("""
+        SELECT * FROM trades
+        WHERE UPPER(instrument) = UPPER(%s) AND UPPER(direction) = UPPER(%s)
+          AND result IN ('OPEN', 'UNKNOWN')
+        ORDER BY id DESC LIMIT 1
+    """, (instrument, direction))
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return dict(row) if row else None
+
+
+def known_oanda_ids() -> set:
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("SELECT DISTINCT oanda_trade_id FROM trades WHERE oanda_trade_id IS NOT NULL")
+    ids = {r[0] for r in cur.fetchall()}
+    cur.close()
+    conn.close()
+    return ids
+
+
+def set_oanda_trade_id(trade_id: int, oanda_trade_id: str):
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("UPDATE trades SET oanda_trade_id = %s WHERE id = %s", (oanda_trade_id, trade_id))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def resolve_if_open(trade_id: int, result: str, pnl: float) -> bool:
+    """Resolve one row only if it is still OPEN. False if a webhook got there first."""
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("UPDATE trades SET result = %s, pnl = %s WHERE id = %s AND result = 'OPEN'",
+                (result, pnl or 0, trade_id))
+    updated = cur.rowcount > 0
+    conn.commit()
+    cur.close()
+    conn.close()
+    return updated
 
 
 def has_open_trade(instrument: str, direction: str = None, include_unknown: bool = False) -> bool:

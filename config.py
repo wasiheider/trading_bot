@@ -33,6 +33,12 @@ MID_CONT_RISK_PER_TRADE = 0.0025   # 0.25% for v7 Mid Continuation (smaller rang
 MAX_DAILY_LOSS  = 4000.0  # $4,000 daily loss (4% of $100k)
 MAX_WEEKLY_LOSS = 10000.0  # $10,000 weekly loss (10% of $100k)
 
+# ── Stale OPEN cleanup ─────────────────────────────────────
+# v7 holds trades up to 1440 1H bars (~60 trading days, ~85 calendar days), so a
+# log-only trade is only stale once it is older than that. Was 120h (purge) and
+# 4h (startup), which deleted live v7 trades from the ledger. Changed 2026-12-19.
+STALE_OPEN_HOURS = 100 * 24
+
 # ── Entry D (mid_bos) LONG confirmation filter — added 2026-07-22 ──
 # Backtest on 150 trades (2026-06-19 to 2026-07-22) found mid_bos LONG entries
 # that fill too close to the range midpoint lose money as a group (skipped-
