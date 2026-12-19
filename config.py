@@ -28,19 +28,6 @@ PICKMYTRADE_ACCOUNT_ID = os.getenv("PICKMYTRADE_ACCOUNT_ID", "")
 # ── Risk ──────────────────────────────────────────────────
 RISK_PER_TRADE = 0.005   # 0.5% per trade ($500 on $100k)
 MID_CONT_RISK_PER_TRADE = 0.0025   # 0.25% for v7 Mid Continuation (smaller range play)
-# US100/US500 risk double (user 2026-12-19): at 0.5% the wide reversal stops fall
-# below FTMO's minimum lot and the EA skips them. Mid Continuation doubles too.
-INDEX_RISK_MULT        = 2.0
-INDEX_RISK_INSTRUMENTS = ("US100", "US500")
-INDEX_RISK_FROM        = "2026-12-19"   # trades dated before this were sized at 1x
-
-
-def risk_pct_for(instrument: str, setup: str = "", date: str = None) -> float:
-    """Planned risk fraction. Pass a trade's date to get what applied back then."""
-    pct = MID_CONT_RISK_PER_TRADE if (setup or "").lower() == "mid_cont" else RISK_PER_TRADE
-    if (instrument or "").upper() in INDEX_RISK_INSTRUMENTS and (date is None or str(date)[:10] >= INDEX_RISK_FROM):
-        pct *= INDEX_RISK_MULT
-    return pct
 
 # ── Risk Limits (breach = signals still fire, OANDA skipped) ──
 MAX_DAILY_LOSS  = 4000.0  # $4,000 daily loss (4% of $100k)

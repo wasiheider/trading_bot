@@ -67,8 +67,7 @@
 
 input string InpServerURL      = "https://tradingbot-production-1e5a.up.railway.app/latest-signal";
 input int    InpPollSeconds    = 30;
-input double InpRiskPercent    = 0.5;       // % of account balance risked per trade, every symbol except US100/US500 ($50 on a $10K account)
-input double InpRiskPercentIndex = 1.0;     // % risked on US100 and US500 (user 2026-12-19: at 0.5% the min lot skipped their wide-stop reversals)
+input double InpRiskPercent    = 0.5;       // % of account balance risked per trade, every symbol ($50 on a $10K account) -- v7, 2026-09-28
 input int    InpMagicNumber    = 20260704;
 input int    InpMaxSlippagePts = 20;
 input int    InpPendingExpiryMinutes = 30;  // pending LIMIT/STOP orders cancel if unfilled this long (was end-of-day; late fills on a stale price context were diverging badly from paper's modeled entry -- see 2026-09-11 analysis)
@@ -526,10 +525,10 @@ double ComputeLotSize(string botSymbol, string brokerSymbol, double slDistance, 
   {
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
 
-   // US100/US500 use InpRiskPercentIndex (2026-12-19, user call), everything
-   // else InpRiskPercent. Mid Continuation is a smaller range play: half.
-   double riskPct   = (botSymbol == "US100" || botSymbol == "US500") ? InpRiskPercentIndex : InpRiskPercent;
-   if(setup == "mid_cont") riskPct *= 0.5;
+   // Flat risk on every symbol since v7 (2026-09-28, user call) -- the
+   // 2026-08-25 US100/US500 2x bump is removed. Mid Continuation is a
+   // smaller range play and risks half (0.25% at the 0.5% default).
+   double riskPct   = (setup == "mid_cont") ? InpRiskPercent * 0.5 : InpRiskPercent;
    double riskMoney = balance * riskPct / 100.0;
 
    double tickValue = SymbolInfoDouble(brokerSymbol, SYMBOL_TRADE_TICK_VALUE);

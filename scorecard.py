@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 import pytz
 
-from config import PAPER_ACCOUNT_SIZE, risk_pct_for
+from config import PAPER_ACCOUNT_SIZE, RISK_PER_TRADE, MID_CONT_RISK_PER_TRADE
 
 CT = pytz.timezone("America/Chicago")
 V7_START = "2026-09-28"
@@ -32,15 +32,16 @@ def _is_v7(t) -> bool:
     return setup == "box_break" and str(t.get("timeframe")) in ("60", "240")
 
 
-def _planned_risk(t: dict) -> float:
-    return PAPER_ACCOUNT_SIZE * risk_pct_for(t.get("instrument"), t.get("setup"), t.get("date") or "")
+def _planned_risk(setup: str) -> float:
+    pct = MID_CONT_RISK_PER_TRADE if setup == "mid_cont" else RISK_PER_TRADE
+    return PAPER_ACCOUNT_SIZE * pct
 
 
 def _stats(trades: list) -> dict:
     closed = [t for t in trades if (t.get("result") or "") not in ("", "OPEN", "UNKNOWN", "FAILED", "DUPLICATE")]
     wins   = [t for t in closed if "TP" in (t.get("result") or "")]
     pnl    = sum(t.get("pnl") or 0 for t in closed)
-    r_vals = [(t.get("pnl") or 0) / _planned_risk(t) for t in closed]
+    r_vals = [(t.get("pnl") or 0) / _planned_risk((t.get("setup") or "").lower()) for t in closed]
     gross_win  = sum(t.get("pnl") or 0 for t in closed if (t.get("pnl") or 0) > 0)
     gross_loss = -sum(t.get("pnl") or 0 for t in closed if (t.get("pnl") or 0) < 0)
     return {
