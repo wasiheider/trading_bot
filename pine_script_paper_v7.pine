@@ -51,8 +51,8 @@
 //   SL = beyond the lower wick of candles 1-2. TP1 1:1 (50%), TP2 1:2, SL
 //   stays put after TP1. Risk 0.25% (smaller range play).
 //
-// Risk: 0.5% ($500 on the $100K paper account) on every position, except
-// Mid Continuation at 0.25% ($250).
+// Risk: 0.5% ($500 on the $100K paper account) per position, 1% ($1,000) on
+// US100 and US500. Mid Continuation risks half of that.
 //
 // Chart       : Load on 1H (signals are suppressed on any other timeframe).
 //               Moved from 1H to 1H 2026-10-02 (user): every entry, tap, and
@@ -138,8 +138,9 @@ price_format  = is_us100 ? "#.#" : is_xauusd ? "#.##" : "#.#####"
 instrument_ok = not exclude_disabled or not (is_gbpusd or is_audusd or is_gbpjpy)
 tf_ok         = timeframe.period == "60"
 
-risk_dollars_eff = 500.0  // 0.5% of the $100K paper account, every instrument
-risk_dollars_mc  = 250.0  // 0.25% for Mid Continuation
+// US100/US500 risk 1% (user 2026-12-19): FTMO's minimum lot can't fit their wide stops at 0.5%.
+risk_dollars_eff = is_us100 or is_us500 ? 1000.0 : 500.0  // 1% / 0.5% of the $100K paper account
+risk_dollars_mc  = risk_dollars_eff / 2.0                  // half for Mid Continuation
 _nzdusd_rate     = request.security("OANDA:NZDUSD", timeframe.period, close, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
 _quote_to_usd    = syminfo.currency == "JPY" ? 1.0 / close : syminfo.currency == "NZD" ? _nzdusd_rate : 1.0
 
@@ -951,7 +952,7 @@ var table info = table.new(_tpos, 2, 12, bgcolor=color.new(color.black, 20), bor
 if show_info and _draw_now
     table.cell(info, 0, 11, "Status",   text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 11, status_txt, text_color=status_clr, text_size=_tsize)
-    table.cell(info, 0, 0, "PAPER v7 (12/19)",  text_color=color.white, text_size=_tsize)
+    table.cell(info, 0, 0, "PAPER v7 (12/19b)",  text_color=color.white, text_size=_tsize)
     table.cell(info, 1, 0, "Daily Range | 1H BOS Reversal", text_color=color.yellow, text_size=_tsize)
     table.cell(info, 0, 1, "Timeframe", text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 1, tf_ok ? "1H OK" : "WRONG TF — load on 1H", text_color=tf_ok ? color.green : color.red, text_size=_tsize)

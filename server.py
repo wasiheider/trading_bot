@@ -7,7 +7,7 @@ import os
 import json
 import pytz
 
-from config import PAPER_WEBHOOK_TOKEN, PAPER_ACCOUNT_SIZE, MID_BOS_LONG_FILTER_ENABLED, MID_BOS_LONG_MIN_MID_DIST_PCT, RISK_PER_TRADE, MID_CONT_RISK_PER_TRADE, STALE_OPEN_HOURS
+from config import PAPER_WEBHOOK_TOKEN, PAPER_ACCOUNT_SIZE, MID_BOS_LONG_FILTER_ENABLED, MID_BOS_LONG_MIN_MID_DIST_PCT, risk_pct_for, STALE_OPEN_HOURS
 from risk import (
     check_paper_risk,
     paper_state,
@@ -296,8 +296,7 @@ def handle_paper_signal(data):
                 send_telegram(msg)
                 return jsonify({"status": "blocked", "reason": reason}), 200
 
-    risk_pct = MID_CONT_RISK_PER_TRADE if setup == "mid_cont" else RISK_PER_TRADE
-    risk = check_paper_risk(instrument, sl_pips, risk_pct)
+    risk = check_paper_risk(instrument, sl_pips, risk_pct_for(instrument, setup))
     if not risk["allowed"]:
         msg = f"{_MASCOT}\n🚫 <b>Paper Signal Blocked</b>\n<code>{instrument} {direction}</code>\nReason: {risk['reason']}"
         send_telegram(msg)
