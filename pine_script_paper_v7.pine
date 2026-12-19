@@ -87,7 +87,7 @@ man_ranges    = input.text_area("",
 
 bos_pivot_len = input.int(5,      "4H Swing Length (range extremes + BOS)",           group="Entry", minval=2,   maxval=10)
 tap_pivot_len = input.int(3,      "1H Swing Length (taps)",                           group="Entry", minval=2,   maxval=10)
-bos_min_depth = input.float(15.0, "BOS floor: min pullback depth (% of range)",       group="Entry", minval=0.0, maxval=50.0, step=1.0)
+bos_min_depth = input.float(15.0, "BOS min depth from the extreme (% of range)",       group="Entry", minval=0.0, maxval=50.0, step=1.0)
 bos_max_depth = input.float(40.0, "BOS max depth from the extreme (% of range)",      group="Entry", minval=10.0, maxval=50.0, step=1.0)
 rev_counter_leg = input.bool(true, "Also reverse at the extreme opposite the latest leg (4H BOS)", group="Entry")
 rev_off_syms  = input.string("XAUUSD,XAGUSD", "Disable Range Reversal on (symbols, comma-separated)", group="Filters")
@@ -101,7 +101,7 @@ lock_to_rr    = input.float(1.0,  "...to this R:R (locked profit)",             
 exclude_disabled = input.bool(true, "Skip GBPUSD / AUDUSD / GBPJPY (disabled instruments)", group="Filters")
 bb_enabled       = input.bool(true, "Enable Box Break (1H close beyond Daily range)",      group="Filters")
 bb_sl_atr_cap    = input.float(3.0, "Box Break max SL distance (x ATR14)",                   group="Filters", minval=0.5, step=0.5)
-trade_from       = input.time(timestamp("2026-10-08T00:00:00-05:00"), "Only take entries from (older history stays flat)", group="Filters")
+trade_from       = input.time(timestamp("2026-12-20T17:00:00-06:00"), "Take entries only after (chart starts flat)", group="Filters")
 max_hold_bars    = input.int(1440,  "Time exit: close after N 1H bars (1440 = ~60 trading days, 0 = off)",  group="Filters", minval=0)
 
 mc_enabled       = input.bool(true,  "Enable Mid Continuation",                              group="Mid Continuation")
@@ -152,17 +152,13 @@ atr_now = ta.atr(14)
 // SPY 780 / 730 (SPX 7,852.6 / 7,299.6), XAG 71.18 / 54.78, XAU 4,697 / 3,942.
 // Swing chains (latest Daily swing, keep-origin) picked consolidations or
 // whole trends; the user reads ranges as the last few months' major leg.
-// BOS LEVELS = "the floor that held" (user, 2026-10-10):
-//   Only the side of the latest leg is used: after a new range HIGH the short
-//   BOS, after a new range LOW the long BOS (the other side is not drawn/traded).
-//   bos_low  = the LOWEST 4H swing low since the range high that pulled back at
-//              least bos_min_depth % of the range from the high -- shallower
-//              dips inside the consolidation don't count (USDCAD 1.42378 is
-//              10.5% -> ignored; 1.42061 is 16.4% -> the floor; NQ 31,143 is 37%).
-//              Any 1H close below it breaks structure and freezes it until the
-//              range high changes (NQ stays 31,143 after the 10/8 break even
-//              though 30,792 formed later), whether or not a trade fired.
-//   bos_high = mirror: the highest qualifying 4H swing high since the range low.
+// BOS LEVELS (changed 2026-12-19, user; replaces "the floor that held" 10/10):
+//   bos_high (long at the range low)  = the LATEST confirmed 4H swing high of
+//              the down leg that sits bos_min_depth..bos_max_depth % of the
+//              range above the low = the last lower high.
+//   bos_low  (short at the range high) = mirror, the last higher low.
+//   US500 12/17/2026: the old rule used the highest swing (7,300.6, 43% deep,
+//   rejected) and missed the break of the last lower high at 7,132.
 // Swings come from expr[1] + lookahead_on (last CLOSED Daily / 4H bar, no
 // repaint) along with the swing bar's time. Same logic on every instrument.
 // =============================================================================
@@ -222,31 +218,6 @@ _leg() =>
      lookahead=barmerge.lookahead_on)
 _new_h4 = ta.change(time("240")) != 0
 
-// Floor / ceiling: lowest (highest) swing after time t that is at least
-// bos_min_depth % of the range away from the range high (low).
-_floor_after(vals, times, t, hi, lo) =>
-    float res = na
-    int n = array.size(vals)
-    if n > 0 and not na(t) and not na(hi) and not na(lo) and hi > lo
-        float maxv = hi - (hi - lo) * bos_min_depth / 100.0
-        for i = 0 to n - 1
-            float v = array.get(vals, i)
-            if array.get(times, i) > t and v <= maxv
-                res := na(res) ? v : math.min(res, v)
-    res
-
-_ceil_after(vals, times, t, hi, lo) =>
-    float res = na
-    int n = array.size(vals)
-    if n > 0 and not na(t) and not na(hi) and not na(lo) and hi > lo
-        float minv = lo + (hi - lo) * bos_min_depth / 100.0
-        for i = 0 to n - 1
-            float v = array.get(vals, i)
-            if array.get(times, i) > t and v >= minv
-                res := na(res) ? v : math.max(res, v)
-    res
-
-_t_changed(int a, int b) => na(a) != na(b) or (not na(a) and a != b)
 var array<float> h4_hv = array.new_float()   // confirmed 4H swing highs (oldest first)
 var array<int>   h4_ht = array.new_int()
 var array<float> h4_lv = array.new_float()   // confirmed 4H swing lows
@@ -255,10 +226,6 @@ var float rng_hi   = na
 var int   rng_hi_t = na
 var float rng_lo   = na
 var int   rng_lo_t = na
-var float bos_low  = na
-var float bos_high = na
-var bool  bos_low_frozen  = false   // short fired off bos_low -> fixed until the range high changes
-var bool  bos_high_frozen = false
 var string leg_side = na            // "up" = latest extreme is the range high, "down" = the range low
 
 if _new_h4
@@ -268,23 +235,18 @@ if _new_h4
         if array.size(h4_hv) > 200
             array.shift(h4_hv)
             array.shift(h4_ht)
-        if not bos_high_frozen and not na(rng_hi) and _h4_ph <= rng_hi and not na(rng_lo_t) and _h4_pt > rng_lo_t and _h4_ph >= rng_lo + (rng_hi - rng_lo) * bos_min_depth / 100.0
-            bos_high := na(bos_high) ? _h4_ph : math.max(bos_high, _h4_ph)
     if not na(_h4_pl)
         array.push(h4_lv, _h4_pl)
         array.push(h4_lt, _h4_pt)
         if array.size(h4_lv) > 200
             array.shift(h4_lv)
             array.shift(h4_lt)
-        if not bos_low_frozen and not na(rng_lo) and _h4_pl >= rng_lo and not na(rng_hi_t) and _h4_pt > rng_hi_t and _h4_pl <= rng_hi - (rng_hi - rng_lo) * bos_min_depth / 100.0
-            bos_low := na(bos_low) ? _h4_pl : math.min(bos_low, _h4_pl)
 
 // Manual range (2026-10-14): when both inputs are set, they replace the auto
 // range on this chart (for charts where the auto read doesn't match yours, e.g.
 // USDCAD 1.37598 - 1.42992, Gold 3960 - 4697). Within 1% of the range from an
-// extreme counts as touching it: the BOS floor/ceiling is searched from the
-// FIRST touch of that extreme (USDCAD keeps 1.42061 from before the 1.42992
-// push), and whichever extreme was touched last sets leg_side.
+// extreme counts as touching it, and whichever extreme was touched last sets
+// leg_side.
 // One layout is used for every symbol (switched from the watchlist), so the
 // levels live in one text box keyed by symbol; this chart picks its own line.
 var float man_hi = 0.0
@@ -316,38 +278,21 @@ if use_manual
         if na(man_lo_last) or (not na(man_hi_last) and man_hi_last > man_lo_last)
             man_lo_t := time
         man_lo_last := time
-    bool _man_new = na(rng_hi) or na(rng_lo) or rng_hi != man_hi or rng_lo != man_lo or _t_changed(rng_hi_t, man_hi_t) or _t_changed(rng_lo_t, man_lo_t)
     rng_hi   := man_hi
     rng_lo   := man_lo
     rng_hi_t := man_hi_t
     rng_lo_t := man_lo_t
     if not na(man_hi_last) and not na(man_lo_last)
         leg_side := man_hi_last > man_lo_last ? "up" : "down"
-    if _man_new
-        bos_low  := _floor_after(h4_lv, h4_lt, rng_hi_t, rng_hi, rng_lo)
-        bos_high := _ceil_after(h4_hv, h4_ht, rng_lo_t, rng_hi, rng_lo)
-        bos_low_frozen  := false
-        bos_high_frozen := false
 
 // Auto range (symbols without a manual line): major leg from the Daily
 // lookback. leg_side = whichever extreme is newer.
-// A changed high re-searches the short BOS floor from it (mirror for the low).
 if not use_manual and not na(_lg_hi) and not na(_lg_lo) and _lg_hi > _lg_lo
-    bool _hi_new = na(rng_hi) or _lg_hi != rng_hi or _t_changed(rng_hi_t, _lg_hi_t)
-    bool _lo_new = na(rng_lo) or _lg_lo != rng_lo or _t_changed(rng_lo_t, _lg_lo_t)
     rng_hi   := _lg_hi
     rng_hi_t := _lg_hi_t
     rng_lo   := _lg_lo
     rng_lo_t := _lg_lo_t
     leg_side := rng_hi_t > rng_lo_t ? "up" : "down"
-    if _hi_new or (_lo_new and not bos_low_frozen)
-        bos_low := _floor_after(h4_lv, h4_lt, rng_hi_t, rng_hi, rng_lo)
-        if _hi_new
-            bos_low_frozen := false
-    if _lo_new or (_hi_new and not bos_high_frozen)
-        bos_high := _ceil_after(h4_hv, h4_ht, rng_lo_t, rng_hi, rng_lo)
-        if _lo_new
-            bos_high_frozen := false
 
 // Frozen while a trade is open.
 var float range_high = na
@@ -405,6 +350,16 @@ if range_changed
     top_tap_armed := true
     bot_tap_armed := true
     last_zone     := "none"
+    // Sweep (2026-12-19, user): a new range low made by the down leg is part of
+    // the same bottom, so the long side stays active from the new low even when
+    // price has already bounced out of the zone by the daily close. Mirror at
+    // the top.
+    if leg_side == "down" and range_low < range_low[1] and close < range_mid
+        bot_active  := true
+        bot_extreme := range_low
+    if leg_side == "up" and range_high > range_high[1] and close > range_mid
+        top_active  := true
+        top_extreme := range_high
 
 if in_top_zone
     top_extreme := top_active ? math.max(top_extreme, high) : high
@@ -444,16 +399,27 @@ if in_bot_zone
 // =============================================================================
 no_position = strategy.opentrades == 0
 
-// The BOS must sit near the extreme it reverses from (user, 2026-10-14): a
-// floor more than bos_max_depth % of the range below the high is a mid-range
-// level, and shorting it sells the middle (US500 10/14: BOS 50% deep, entry at
-// mid). NQ's 31,143 floor (37%) still qualifies.
-bear_bos = top_active and leg_side == "up" and not na(bos_low) and bos_low > range_mid and
-     range_high - bos_low <= range_size * bos_max_depth / 100.0 and
-     close < bos_low and close[1] >= bos_low
-bull_bos = bot_active and leg_side == "down" and not na(bos_high) and bos_high < range_mid and
-     bos_high - range_low <= range_size * bos_max_depth / 100.0 and
-     close > bos_high and close[1] <= bos_high
+// Latest 4H swing after time t whose level is inside [lo_v, hi_v].
+_latest_in(vals, times, t, lo_v, hi_v) =>
+    float res = na
+    int n = array.size(vals)
+    if n > 0 and not na(t)
+        for i = n - 1 to 0
+            if array.get(times, i) <= t
+                break
+            float x = array.get(vals, i)
+            if x >= lo_v and x <= hi_v
+                res := x
+                break
+    res
+// BOS must sit bos_min_depth..bos_max_depth % of the range from the extreme
+// (shallower = noise, deeper = mid-range entry).
+bos_low  = range_valid and leg_side == "up" ?
+     _latest_in(h4_lv, h4_lt, rng_lo_t, range_high - range_size * bos_max_depth / 100.0, range_high - range_size * bos_min_depth / 100.0) : na
+bos_high = range_valid and leg_side == "down" ?
+     _latest_in(h4_hv, h4_ht, rng_hi_t, range_low + range_size * bos_min_depth / 100.0, range_low + range_size * bos_max_depth / 100.0) : na
+bear_bos = top_active and not na(bos_low)  and close < bos_low  and close[1] >= bos_low
+bull_bos = bot_active and not na(bos_high) and close > bos_high and close[1] <= bos_high
 
 // Counter-leg reversal (user, 2026-10-18; 3-yr replay: reversals -2.2R -> +3.3R):
 // after a top rejection the latest extreme is still the high, so the long BOS
@@ -467,18 +433,6 @@ if in_top_zone
     last_top_t := time
 if in_bot_zone
     last_bot_t := time
-_latest_in(vals, times, t, lo_v, hi_v) =>
-    float res = na
-    int n = array.size(vals)
-    if n > 0 and not na(t)
-        for i = n - 1 to 0
-            if array.get(times, i) <= t
-                break
-            float x = array.get(vals, i)
-            if x >= lo_v and x <= hi_v
-                res := x
-                break
-    res
 bos_low_ctr  = rev_counter_leg and range_valid and top_active and leg_side == "down" ?
      _latest_in(h4_lv, h4_lt, last_bot_t, range_high - range_size * bos_max_depth / 100.0, range_high - range_size * bos_min_depth / 100.0) : na
 bos_high_ctr = rev_counter_leg and range_valid and bot_active and leg_side == "up" ?
@@ -961,13 +915,11 @@ status_txt = not tf_ok ? "WRONG TIMEFRAME: load on 1H" :
      mc_l_c1_bar == bar_index ? "MID CONT LONG ARMED: next 1H close > " + _fmt(mc_l_c1_high) :
      mc_s_c1_bar == bar_index ? "MID CONT SHORT ARMED: next 1H close < " + _fmt(mc_s_c1_low) :
      top_active ? (leg_side != "up" ? (not na(bos_low_ctr) ? "TOP ACTIVE: short on 1H close < " + _fmt(bos_low_ctr) + " (4H BOS, counter-leg)" : rev_counter_leg ? "TOP ACTIVE: counter-leg, waiting for a 4H swing low 15-40% below the high" : "TOP ACTIVE: no short reversal, latest leg is down") :
-                   not na(bos_low) and range_high - bos_low > range_size * bos_max_depth / 100.0 ? "TOP ACTIVE: no short, BOS " + _fmt(bos_low) + " is too deep (mid-range)" :
-                   not na(bos_low) and bos_low > range_mid ? "TOP ACTIVE: short on 1H close < " + _fmt(bos_low) + " (BOS)" :
-                   "TOP ACTIVE: waiting for a 4H BOS level (swing low) near the high") :
+                   not na(bos_low) ? "TOP ACTIVE: short on 1H close < " + _fmt(bos_low) + " (BOS)" :
+                   "TOP ACTIVE: waiting for a 4H swing low 15-40% below the high") :
      bot_active ? (leg_side != "down" ? (not na(bos_high_ctr) ? "BOTTOM ACTIVE: long on 1H close > " + _fmt(bos_high_ctr) + " (4H BOS, counter-leg)" : rev_counter_leg ? "BOTTOM ACTIVE: counter-leg, waiting for a 4H swing high 15-40% above the low" : "BOTTOM ACTIVE: no long reversal, latest leg is up") :
-                   not na(bos_high) and bos_high - range_low > range_size * bos_max_depth / 100.0 ? "BOTTOM ACTIVE: no long, BOS " + _fmt(bos_high) + " is too deep (mid-range)" :
-                   not na(bos_high) and bos_high < range_mid ? "BOTTOM ACTIVE: long on 1H close > " + _fmt(bos_high) + " (BOS)" :
-                   "BOTTOM ACTIVE: waiting for a 4H BOS level (swing high) near the low") :
+                   not na(bos_high) ? "BOTTOM ACTIVE: long on 1H close > " + _fmt(bos_high) + " (BOS)" :
+                   "BOTTOM ACTIVE: waiting for a 4H swing high 15-40% above the low") :
      "WAITING: mid-range. Reversal needs a zone tap; box break needs 1H close beyond " + _fmt(range_high) + " / " + _fmt(range_low)
 status_clr = not tf_ok or not instrument_ok ? color.red : not range_valid ? color.gray : in_trade ? color.yellow :
      (mc_l_c1_bar == bar_index or mc_s_c1_bar == bar_index) ? color.yellow : top_active ? color.orange : bot_active ? color.aqua : color.gray
@@ -999,7 +951,7 @@ var table info = table.new(_tpos, 2, 12, bgcolor=color.new(color.black, 20), bor
 if show_info and _draw_now
     table.cell(info, 0, 11, "Status",   text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 11, status_txt, text_color=status_clr, text_size=_tsize)
-    table.cell(info, 0, 0, "PAPER v7 (10/18e)",  text_color=color.white, text_size=_tsize)
+    table.cell(info, 0, 0, "PAPER v7 (12/19)",  text_color=color.white, text_size=_tsize)
     table.cell(info, 1, 0, "Daily Range | 1H BOS Reversal", text_color=color.yellow, text_size=_tsize)
     table.cell(info, 0, 1, "Timeframe", text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 1, tf_ok ? "1H OK" : "WRONG TF — load on 1H", text_color=tf_ok ? color.green : color.red, text_size=_tsize)
@@ -1010,10 +962,10 @@ if show_info and _draw_now
     table.cell(info, 0, 4, use_manual ? "Range Low (manual)" : "Range Low",  text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 4, range_valid ? str.tostring(range_low, price_format) : "Building...", text_color=color.green, text_size=_tsize)
     table.cell(info, 0, 5, "Top side",   text_color=color.gray, text_size=_tsize)
-    table.cell(info, 1, 5, top_active ? "ACTIVE — wick " + str.tostring(top_extreme, price_format) + (leg_side != "up" ? (not na(bos_low_ctr) ? " | BOS < " + _fmt(bos_low_ctr) + " (counter-leg)" : " | counter-leg: no 4H BOS yet") : " | BOS < " + (na(bos_low) ? "none yet (no 4H swing low since the range high)" : _fmt(bos_low))) : "--",
+    table.cell(info, 1, 5, top_active ? "ACTIVE — wick " + str.tostring(top_extreme, price_format) + (leg_side != "up" ? (not na(bos_low_ctr) ? " | BOS < " + _fmt(bos_low_ctr) + " (counter-leg)" : " | counter-leg: no 4H BOS yet") : " | BOS < " + (na(bos_low) ? "none yet (no 4H swing low 15-40% below the high)" : _fmt(bos_low))) : "--",
          text_color=top_active ? color.orange : color.gray, text_size=_tsize)
     table.cell(info, 0, 6, "Bottom side", text_color=color.gray, text_size=_tsize)
-    table.cell(info, 1, 6, bot_active ? "ACTIVE — wick " + str.tostring(bot_extreme, price_format) + (leg_side != "down" ? (not na(bos_high_ctr) ? " | BOS > " + _fmt(bos_high_ctr) + " (counter-leg)" : " | counter-leg: no 4H BOS yet") : " | BOS > " + (na(bos_high) ? "none yet (no 4H swing high since the range low)" : _fmt(bos_high))) : "--",
+    table.cell(info, 1, 6, bot_active ? "ACTIVE — wick " + str.tostring(bot_extreme, price_format) + (leg_side != "down" ? (not na(bos_high_ctr) ? " | BOS > " + _fmt(bos_high_ctr) + " (counter-leg)" : " | counter-leg: no 4H BOS yet") : " | BOS > " + (na(bos_high) ? "none yet (no 4H swing high 15-40% above the low)" : _fmt(bos_high))) : "--",
          text_color=bot_active ? color.aqua : color.gray, text_size=_tsize)
     table.cell(info, 0, 7, "Exits",      text_color=color.gray, text_size=_tsize)
     table.cell(info, 1, 7, "REV: SL wick, TP1 1:" + str.tostring(tp_rr) + " closes " + str.tostring(tp1_close_pct) + "%, rest to opp. extreme (SL 1:1), SL to 1:" + str.tostring(lock_to_rr) + " at 1:" + str.tostring(lock_at_rr) + " | BB: SL opp. wall (max " + str.tostring(bb_sl_atr_cap) + " ATR), TP 1:1" + (max_hold_bars > 0 ? " | all: close after " + str.tostring(max_hold_bars) + " bars" : "") + (bb_enabled ? "" : " (OFF)"), text_color=color.gray, text_size=_tsize)
@@ -1043,11 +995,3 @@ if _draw_now
     if show_range and not na(_bl)
         ln_bos_hi := line.new(bar_index - 60, _bl, bar_index, _bl, extend=extend.right, color=color.aqua, width=2, style=line.style_dotted)
         lb_bos_hi := label.new(bar_index + 2, _bl, "4H BOS (long) " + _fmt(_bl) + (leg_side == "down" ? "" : " counter-leg"), style=label.style_label_left, color=color.new(color.aqua, 30), textcolor=color.black, size=size.small)
-
-// A 1H close through the BOS breaks structure -> freeze the level until the
-// range extreme on that side changes, whether or not a trade fired (runs last:
-// this bar's signal, label and alert already used the level).
-if not na(bos_low) and close < bos_low
-    bos_low_frozen := true
-if not na(bos_high) and close > bos_high
-    bos_high_frozen := true
