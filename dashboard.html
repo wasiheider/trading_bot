@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Trading Bot V7 — Paper Trading POC</title>
+<title>Trading Bot 2027 — Paper Trading</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@600;700;800&display=swap');
 
@@ -64,9 +64,9 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
 .ct{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:var(--t2);font-weight:700;margin-bottom:10px;font-family:var(--head)}
 
 /* ROWS */
-.row{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--bo)}
+.row{gap:14px;display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--bo)}
 .row:last-child{border-bottom:none}
-.rl{color:var(--t2);font-size:12px}
+.rl{flex-shrink:0;max-width:34%;color:var(--t2);font-size:12px}
 .rv{font-size:12px;font-weight:600}
 
 /* BADGES */
@@ -191,11 +191,11 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
     </div>
     <div class="tb-dot" id="conn-dot"></div>
     <div>
-      <div class="tb-name">TRADING BOT V7 <span class="tb-tag">DAILY SWING RANGE · 1H BOS · REVERSAL + BOX BREAK + MID CONT</span></div>
+      <div class="tb-name">TRADING BOT 2027 <span class="tb-tag">HIGHER LOW + BOX BREAK · LONGS ONLY · 1H</span></div>
       <div class="tb-clock" id="clock-line">Connecting...</div>
     </div>
   </div>
-  <div class="poc-badge">PAPER TRADING — PROOF OF CONCEPT</div>
+  <div class="poc-badge">PAPER TRADING</div>
   <div style="display:flex;align-items:center;gap:12px">
     <div class="acct">
       <div class="acct-lbl">Paper Balance</div>
@@ -217,8 +217,8 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
   <!-- Execution banner -->
   <div class="exec-banner">
     <div>
-      <div class="exec-mode">&#9654; Auto-Executing — OANDA Demo (Forex) · Log+Telegram (All Others)</div>
-      <div class="exec-sub">v7 live 2026-09-28 · 1H charts only (Daily range) · Range Reversal (F): 1H BOS at top/bottom zone, TP@1:3 full close · SL beyond reversal wick, moves to 1:1 once price hits 1:2 · Box Break (E): 1H close beyond Daily range, SL opposite wall, 1:1 full close · Mid Continuation (G): failed close through 50% + next 1H candle closes beyond it, &lt;2 taps on that boundary, TP1@1:1(50%) · TP2@1:2 · $500/trade (0.5%) all instruments, Mid Continuation $250 (0.25%) · v5 models A–D retired · Micros disabled · Active: EURUSD/USDJPY/EURNZD/NZDUSD/XAUUSD/XAGUSD/US30/US500/US100/USOIL/BTCUSD/USDCAD (GBPUSD disabled)</div>
+      <div class="exec-mode">&#9654; Longs only — tracked here, traded by the FTMO EA</div>
+      <div class="exec-sub">Higher Low: 4H break of structure off the 90-day low, pullback of 50% or more, higher low, 1H breakout · Box Break: 1H close above the 90-day high · Half off at 3R, rest at 10R, stop to +1R once 2R trades · 0.5% risk per trade</div>
     </div>
     <span class="bd2 bg2">PAPER</span>
   </div>
@@ -238,9 +238,9 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
         <div class="ct">Paper Performance</div>
         <div class="sg">
           <div class="sb"><div class="sl2">P&L Today</div><div class="sv2" id="paper-pnl-side">$0</div></div>
-          <div class="sb"><div class="sl2">Win % All-Time</div><div class="sv2" style="color:var(--b)" id="paper-wr-side">0%</div></div>
+          <div class="sb"><div class="sl2">Win %</div><div class="sv2" style="color:var(--b)" id="paper-wr-side">0%</div></div>
           <div class="sb"><div class="sl2">Signals</div><div class="sv2" id="paper-sigs-side">0</div></div>
-          <div class="sb"><div class="sl2">W / L All-Time</div><div class="sv2" id="paper-wl-side" style="font-size:14px">0 / 0</div></div>
+          <div class="sb"><div class="sl2">W / L</div><div class="sv2" id="paper-wl-side" style="font-size:14px">0 / 0</div></div>
         </div>
       </div>
 
@@ -249,17 +249,17 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
         <div class="ir"><div class="il"><div class="dlv" id="dot-railway"></div>Railway Cluster</div><span style="font-size:11px;color:var(--t3)" id="railway-status">connecting</span></div>
         <div class="ir"><div class="il"><div class="dlv"></div>TradingView Webhook</div><span style="font-size:11px;color:var(--t3)">live</span></div>
         <div class="ir"><div class="il"><div class="dlv"></div>Telegram Notifier</div><span style="font-size:11px;color:var(--t3)">live</span></div>
-        <div class="ir"><div class="il"><div class="dlv"></div>OANDA Demo</div><span style="font-size:11px;color:var(--g)">Forex execution</span></div>
+        <div class="ir"><div class="il"><div class="dlv"></div>FTMO EA</div><span style="font-size:11px;color:var(--t3)">reads signals every 30s</span></div>
         <div class="ir"><div class="il"><div class="dlv"></div>Paper Account</div><span style="font-size:11px;color:var(--g)">$100k simulated</span></div>
       </div>
 
       <div class="card">
         <div class="ct">Schedule &amp; Filters</div>
         <div class="sr2"><span class="sl3">&#8635; Daily Reset</span><div class="st">00:00 CT<div class="sd">P&L + signal counters</div></div></div>
-        <div class="sr2"><span class="sl3">&#9654; Timeframe</span><div class="st">1H only<div class="sd">signals suppressed on other TFs</div></div></div>
-        <div class="sr2"><span class="sl3">&#9654; Range</span><div class="st">Daily pivots<div class="sd">locks once high + low confirmed</div></div></div>
-        <div class="sr2"><span class="sl3">&#9654; Range Break</span><div class="st">30% beyond<div class="sd">no entries 30% past range; range follows latest Daily swings</div></div></div>
-        <div class="sr2"><span class="sl3">&#9654; Max Positions</span><div class="st">5 open<div class="sd">one per instrument</div></div></div>
+        <div class="sr2"><span class="sl3">&#9654; Timeframe</span><div class="st">1H only<div class="sd">other timeframes are rejected</div></div></div>
+        <div class="sr2"><span class="sl3">&#9654; Range</span><div class="st">90 daily bars<div class="sd">high and low, closed days only</div></div></div>
+        <div class="sr2"><span class="sl3">&#9654; Max Positions</span><div class="st">1 per setup<div class="sd">a market can hold one of each</div></div></div>
+        <div class="sr2"><span class="sl3">&#9654; Time Limit</span><div class="st">~60 trading days<div class="sd">then closed at market</div></div></div>
         <div class="sr2"><span class="sl3">&#9825; Heartbeat</span><div class="st">Hourly<div class="sd">Railway keepalive</div></div></div>
       </div>
     </div>
@@ -268,19 +268,19 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
     <div class="tcol">
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <span class="ct" style="margin:0">Paper Account — POC</span>
+          <span class="ct" style="margin:0">Paper Account</span>
           <span class="bd2" id="paper-alert-badge">0 ALERTS</span>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
-          <div class="sb"><div class="sl2">Balance</div><div class="sv2" style="color:var(--g)" id="paper-bal-card">$100,000</div><div style="font-size:10px;margin-top:3px;color:var(--t3)" id="paper-alltime-pnl">+$0.00 all-time</div></div>
+          <div class="sb"><div class="sl2">Balance</div><div class="sv2" style="color:var(--g)" id="paper-bal-card">$100,000</div><div style="font-size:10px;margin-top:3px;color:var(--t3)" id="paper-alltime-pnl">+$0.00 this strategy</div></div>
           <div class="sb"><div class="sl2">P&L Today</div><div class="sv2" id="paper-pnl">+$0.00</div><div style="font-size:10px;color:var(--t3);margin-top:3px">Week: <span id="paper-week-pnl" style="color:var(--t2)">$0</span></div></div>
-          <div class="sb"><div class="sl2">Win % (All-Time)</div><div class="sv2" style="color:var(--b)" id="paper-wr">0%</div></div>
-          <div class="sb"><div class="sl2">W / L (All-Time)</div><div class="sv2" style="font-size:14px" id="paper-wl">0 / 0</div></div>
+          <div class="sb"><div class="sl2">Win %</div><div class="sv2" style="color:var(--b)" id="paper-wr">0%</div></div>
+          <div class="sb"><div class="sl2">W / L</div><div class="sv2" style="font-size:14px" id="paper-wl">0 / 0</div></div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:10px;color:var(--t3)">
           <span>Signals today: <span style="color:var(--t2)" id="paper-sigs">0</span></span>
-          <span>Open trades: <span style="color:var(--t2)" id="paper-open">0</span><span style="color:var(--t3)">/5</span></span>
-          <span style="color:var(--t3)">Risk/trade: <span style="color:var(--t2)">$500 (Mid Cont $250) · Reversal TP@1:3 · SL→1:1 at 1:2</span></span>
+          <span>Open trades: <span style="color:var(--t2)" id="paper-open">0</span></span>
+          <span style="color:var(--t3)">Risk/trade: <span style="color:var(--t2)">0.5% · half at 3R · rest at 10R · stop to +1R at 2R</span></span>
         </div>
       </div>
 
@@ -290,8 +290,8 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
           <span class="live-badge"><span class="live-dot"></span>LIVE</span>
         </div>
         <table class="tbl">
-          <colgroup><col style="width:15%"><col style="width:18%"><col style="width:15%"><col style="width:13%"><col style="width:20%"><col style="width:20%"><col style="width:14%"></colgroup>
-          <thead><tr><th>Time</th><th>Asset</th><th>Side</th><th>Lots</th><th>Entry</th><th>SL / TP1</th><th>R:R</th></tr></thead>
+          <colgroup><col style="width:11%"><col style="width:15%"><col style="width:21%"><col style="width:11%"><col style="width:14%"><col style="width:14%"><col style="width:14%"></colgroup>
+          <thead><tr><th>Time</th><th>Asset</th><th>Setup</th><th>Units</th><th>Entry</th><th>Stop</th><th>Half off</th></tr></thead>
           <tbody id="signal-body">
             <tr><td colspan="7"><div class="empty"><div class="empty-icon">&#9685;</div><div style="font-size:10px;letter-spacing:1px">WAITING FOR SIGNAL</div></div></td></tr>
           </tbody>
@@ -300,14 +300,13 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
         <div id="last-signal-levels" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--bo)">
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px">
             <div class="sb"><div class="sl2">Entry</div><div style="font-size:13px;font-weight:700" id="ls-entry">--</div></div>
-            <div class="sb"><div class="sl2">SL</div><div style="font-size:13px;font-weight:700;color:var(--r)" id="ls-sl">--</div></div>
-            <div class="sb"><div class="sl2">TP1</div><div style="font-size:13px;font-weight:700;color:var(--g)" id="ls-tp1">--</div></div>
-            <div class="sb"><div class="sl2">TP2</div><div style="font-size:13px;font-weight:700;color:var(--g)" id="ls-tp2">--</div></div>
+            <div class="sb"><div class="sl2">Stop</div><div style="font-size:13px;font-weight:700;color:var(--r)" id="ls-sl">--</div></div>
+            <div class="sb"><div class="sl2">Half off (3R)</div><div style="font-size:13px;font-weight:700;color:var(--g)" id="ls-tp1">--</div></div>
+            <div class="sb"><div class="sl2">Rest (10R)</div><div style="font-size:13px;font-weight:700;color:var(--g)" id="ls-tp2">--</div></div>
           </div>
           <div style="display:flex;gap:10px;margin-top:6px;font-size:10px;color:var(--t3)">
-            <span>BOS: <span id="ls-bos" style="color:var(--t2)">--</span></span>
-            <span>Lots: <span id="ls-lots" style="color:var(--g)">--</span></span>
-            <span>R:R: <span id="ls-rr" style="color:var(--b)">--</span></span>
+            <span>Setup: <span id="ls-setup" style="color:var(--t2)">--</span></span>
+            <span>Units: <span id="ls-lots" style="color:var(--g)">--</span></span>
           </div>
         </div>
       </div>
@@ -333,8 +332,8 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
           <span style="font-size:10px;color:var(--t3)" id="trade-count">0 trades</span>
         </div>
         <table class="tbl">
-          <colgroup><col style="width:26%"><col style="width:18%"><col style="width:14%"><col style="width:12%"><col style="width:16%"><col style="width:14%"></colgroup>
-          <thead><tr><th>Date/Time</th><th>Asset</th><th>Side</th><th>Lots</th><th>P&L</th><th>Result</th></tr></thead>
+          <colgroup><col style="width:19%"><col style="width:14%"><col style="width:20%"><col style="width:11%"><col style="width:24%"><col style="width:12%"></colgroup>
+          <thead><tr><th>Date/Time</th><th>Asset</th><th>Setup</th><th>Risk</th><th>P&L</th><th>Result</th></tr></thead>
           <tbody id="trades-body">
             <tr><td colspan="6"><div class="empty" style="padding:16px"><div style="font-size:10px;color:var(--t3)">No trades yet</div></div></td></tr>
           </tbody>
@@ -343,27 +342,24 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
 
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <span class="ct" style="margin:0">v7 Scorecard</span>
-          <span style="font-size:10px;color:var(--t3)" id="v7-since">since 2026-09-28</span>
+          <span class="ct" style="margin:0">Scorecard</span>
+          <span style="font-size:10px;color:var(--t3)" id="sc-since">--</span>
         </div>
-        <div id="v7-scorecard"><div class="empty" style="padding:16px"><div style="font-size:10px;color:var(--t3)">Loading…</div></div></div>
+        <div id="scorecard"><div class="empty" style="padding:16px"><div style="font-size:10px;color:var(--t3)">Loading…</div></div></div>
       </div>
 
       <div class="card">
-        <div class="ct">Strategy v7 Architecture</div>
-        <div class="row"><span class="rl">Chart</span><span class="rv" style="color:var(--b)">1H only (1H 9/28–10/2) · live 2026-09-28 · v5 (15M) retired</span></div>
-        <div class="row"><span class="rl">Range High/Low</span><span class="rv" style="color:var(--b)">Daily pivot-anchored (5 bars each side, closed daily bars only) · locked until break</span></div>
-        <div class="row"><span class="rl">Range Mid</span><span class="rv" style="color:var(--t2)">(High + Low) / 2 · boundary zones = 10% of range</span></div>
-        <div class="row"><span class="rl">F — Range Reversal</span><span class="rv" style="color:var(--pu)">Wick into top/bottom zone → 1H close breaks latest 1H swing low/high (in that half of the range) → entry at BOS close · both sides</span></div>
-        <div class="row"><span class="rl">&nbsp;&nbsp;SL / TP</span><span class="rv" style="color:var(--g)">SL beyond reversal wick + 0.1× ATR · single TP at 1:3 (full close, no partials) · once price reaches 1:2, SL moves to 1:1 (locks 1R) · changed 2026-10-02</span></div>
-        <div class="row"><span class="rl">E — Box Break</span><span class="rv" style="color:#ff9800">1H close beyond Daily range high/low · SL = opposite wall · 1:1 single target, full close · one per side per range</span></div>
-        <div class="row"><span class="rl">G — Mid Continuation</span><span class="rv" style="color:#ffd600">From a boundary, 1H candle fails to close through 50% → next 1H candle closes beyond it → entry back toward that boundary · only while that boundary has &lt;2 1H taps</span></div>
-        <div class="row"><span class="rl">&nbsp;&nbsp;SL / TP</span><span class="rv" style="color:var(--g)">SL beyond the two candles' wick · TP1 1:1 (50%) · TP2 1:2 · SL stays put</span></div>
-        <div class="row"><span class="rl">Risk / Trade</span><span class="rv">$500 (0.5%) all instruments & setups · Mid Continuation $250 (0.25%) · FTMO EA same %</span></div>
-        <div class="row"><span class="rl">Blocked</span><span class="rv" style="color:var(--t3)">GBPUSD / AUDUSD / GBPJPY · one open position per instrument</span></div>
-        <div class="row"><span class="rl">Not in v7</span><span class="rv" style="color:var(--t3)">v5 COT / volume / session filters and models A–D · history rows A–E before 2026-09-28 are v5 trades</span></div>
-        <div class="row"><span class="rl">Micros</span><span class="rv" style="color:var(--t3)">MNQ/MES/MYM/MGC/MCL disabled 2026-08-25 — was double-booking parent PnL into account balance</span></div>
-        <div class="row"><span class="rl">Range Reset</span><span class="rv" style="color:var(--t2)">none: range = latest Daily swing high/low; no entries 30% beyond</span></div>
+        <div class="ct">Strategy</div>
+        <div class="row"><span class="rl">Range</span><span class="rv" style="color:var(--b)">High and low of the last 90 daily bars (closed days only)</span></div>
+        <div class="row"><span class="rl">Higher Low</span><span class="rv" style="color:var(--pu)">4H close above the last 4H swing high off the range low → pullback of at least 50% → higher low holds → 1H close above the last 1H swing high</span></div>
+        <div class="row"><span class="rl">&nbsp;&nbsp;Stop</span><span class="rv" style="color:var(--t2)">Just under the higher low · needs at least 1R of room to the range high</span></div>
+        <div class="row"><span class="rl">Box Break</span><span class="rv" style="color:#ff9800">1H close above the range high, once per leg</span></div>
+        <div class="row"><span class="rl">&nbsp;&nbsp;Stop</span><span class="rv" style="color:var(--t2)">3× ATR below entry, or the range low if closer</span></div>
+        <div class="row"><span class="rl">Exits (both)</span><span class="rv" style="color:var(--g)">Half off at 3R · rest at 10R · stop to +1R once 2R trades · closed after 1440 1H bars</span></div>
+        <div class="row"><span class="rl">Risk</span><span class="rv" style="color:var(--t2)">0.5% per trade · FTMO EA stops at $450 a day or $900 in total</span></div>
+        <div class="row"><span class="rl">Both setups</span><span class="rv" style="color:var(--t2)">US100 · US500 · US30 · XAUUSD · XAGUSD · BTCUSD · USDJPY · GBPUSD</span></div>
+        <div class="row"><span class="rl">Higher Low only</span><span class="rv" style="color:var(--t2)">USOIL · USDCAD · NZDUSD · EURNZD · EURJPY · GBPJPY</span></div>
+        <div class="row"><span class="rl">Script</span><span class="rv" style="color:var(--t3)">pine_script_2027.pine · 1H charts · OANDA prices</span></div>
       </div>
     </div>
   </div>
@@ -371,8 +367,8 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
   <!-- Session + Instrument Breakdown - full width -->
   <div class="card" style="padding:14px 16px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <span class="ct" style="margin:0">Session &amp; Instrument Breakdown — Paper</span>
-      <span class="bd2 ba2">POC</span>
+      <span class="ct" style="margin:0">Session &amp; Instrument Breakdown</span>
+      <span class="bd2 ba2">PAPER</span>
     </div>
     <div id="session-breakdown-body">
       <div class="empty" style="padding:16px"><div style="font-size:10px;color:var(--t3)">Waiting for trade data...</div></div>
@@ -549,6 +545,10 @@ setInterval(updateNFP, 3600000);
 const fmt$ = v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
 const fmtBal = v => '$' + Math.round(v).toLocaleString();
 
+// Only the current setups are shown; older trades stay in the database.
+const SETUP_NAMES = { hl_long: 'Higher Low', box_long: 'Box Break' };
+const isCurrent = t => !!t && Object.hasOwn(SETUP_NAMES, t.setup || '');
+
 // ── Poll /state every 5s ──────────────────────────────────
 async function fetchState() {
   try {
@@ -582,50 +582,29 @@ function updateDashboard(d) {
   bsb.textContent = 'TRADING';
   bsb.className = 'bd2 bg2';
 
-  // Paper balance + live equity
-  const bal        = d.paper_account_balance || PAPER_START;
-  const unrealized = d.paper_unrealized_pnl  || 0;
-  const liveEquity = bal + unrealized;
+  // Paper balance (closed trades only)
+  const bal = d.paper_account_balance || PAPER_START;
+  document.getElementById('paper-bal').textContent      = fmtBal(bal);
+  document.getElementById('paper-bal-card').textContent = fmtBal(bal);
 
-  // Top-right & card: show live equity
-  document.getElementById('paper-bal').textContent      = fmtBal(liveEquity);
-  document.getElementById('paper-bal-card').textContent = fmtBal(liveEquity);
-  const unrLine = document.getElementById('paper-unr-line');
-  if (unrLine) {
-    unrLine.textContent = unrealized !== 0 ? 'unr: ' + fmt$(unrealized) : '';
-    unrLine.style.color  = unrealized >= 0 ? 'var(--g)' : 'var(--r)';
-  }
-
-  // All-time P&L (unrealized included)
-  const allTimePnlLive = liveEquity - PAPER_START;
-  const atEl = document.getElementById('paper-alltime-pnl');
-  if (atEl) { atEl.textContent = fmt$(allTimePnlLive) + ' all-time'; atEl.style.color = allTimePnlLive >= 0 ? 'var(--g)' : 'var(--r)'; }
-
-  // P&L Today (realized + unrealized)
-  const pnl       = d.paper_daily_pnl || 0;
-  const totalLive = pnl + unrealized;
-  const pnlEl = document.getElementById('paper-pnl');
-  pnlEl.textContent = fmt$(totalLive);
-  pnlEl.style.color = totalLive >= 0 ? 'var(--g)' : 'var(--r)';
-  const pnlSide = document.getElementById('paper-pnl-side');
-  pnlSide.textContent = fmt$(totalLive);
-  pnlSide.style.color = totalLive >= 0 ? 'var(--g)' : 'var(--r)';
+  const pnl = d.paper_daily_pnl || 0;
+  ['paper-pnl', 'paper-pnl-side'].forEach(id => {
+    const el = document.getElementById(id);
+    el.textContent = fmt$(pnl);
+    el.style.color = pnl >= 0 ? 'var(--g)' : 'var(--r)';
+  });
   const weekPnl = d.paper_weekly_pnl || 0;
   const wkEl = document.getElementById('paper-week-pnl');
-  if (wkEl) { wkEl.textContent = fmt$(weekPnl + unrealized); wkEl.style.color = (weekPnl + unrealized) >= 0 ? 'var(--g)' : 'var(--r)'; }
+  if (wkEl) { wkEl.textContent = fmt$(weekPnl); wkEl.style.color = weekPnl >= 0 ? 'var(--g)' : 'var(--r)'; }
 
   // Live equity dot + curve anchor
-  window._liveEquity = liveEquity;
-  if (window._oandaBalance !== bal) {
-    window._oandaBalance = bal;
-    buildEquityCurve(allTrades);  // re-anchor curve to new OANDA balance
+  window._liveEquity = bal;
+  if (window._paperBalance !== bal) {
+    window._paperBalance = bal;
+    buildEquityCurve(allTrades);  // re-anchor curve to the new balance
   } else {
     paintLiveDot();
   }
-
-  // Store open details for trade history and patch rows immediately
-  window._openDetails = d.paper_open_details || [];
-  patchOpenTradeRows();
 
   // Win % + W/L — updated from all-time trades in fetchTrades(); skip here to avoid overwriting
 
@@ -637,23 +616,21 @@ function updateDashboard(d) {
   if (openEl) {
     const openCount = d.paper_open_trades || 0;
     openEl.textContent = openCount;
-    openEl.style.color = openCount >= 5 ? 'var(--r)' : openCount >= 3 ? 'var(--y)' : 'var(--t2)';
   }
   const alertBadge = document.getElementById('paper-alert-badge');
   alertBadge.textContent = sigs + ' ALERT' + (sigs !== 1 ? 'S' : '');
   alertBadge.className = 'bd2 ' + (sigs > 0 ? 'bg2' : 'bdim');
 
   // Last signal key levels
-  if (d.paper_last_signal) {
+  if (isCurrent(d.paper_last_signal)) {
     const ls = d.paper_last_signal;
     document.getElementById('last-signal-levels').style.display = 'block';
     document.getElementById('ls-entry').textContent = ls.price || '--';
     document.getElementById('ls-sl').textContent = ls.sl || '--';
     document.getElementById('ls-tp1').textContent = ls.tp1 || '--';
     document.getElementById('ls-tp2').textContent = ls.tp2 || '--';
-    document.getElementById('ls-bos').textContent = ls.bos_level || '--';
+    document.getElementById('ls-setup').textContent = SETUP_NAMES[ls.setup];
     document.getElementById('ls-lots').textContent = ls.lot_size || '--';
-    document.getElementById('ls-rr').textContent = ls.rr || '--';
 
     if (ls.time !== lastSignalTime) {
       lastSignalTime = ls.time;
@@ -668,7 +645,7 @@ async function fetchTrades() {
     const res = await fetch(RAILWAY_URL + '/trades', {cache:'no-store'});
     if (!res.ok) return;
     const data = await res.json();
-    allTrades = data.paper || [];
+    allTrades = (data.paper || []).filter(isCurrent);
     buildEquityCurve(allTrades);
     renderTradeHistory(allTrades);
     renderSessionBreakdown(allTrades);
@@ -677,7 +654,7 @@ async function fetchTrades() {
   } catch(e) { console.warn('Trades fetch failed:', e); }
 }
 
-// ── v7 scorecard (per-setup stats since v7 went live) ─────
+// ── Scorecard (per-setup stats) ────────────────────────────
 async function fetchScorecard() {
   try {
     const res = await fetch(RAILWAY_URL + '/scorecard', {cache:'no-store'});
@@ -687,9 +664,9 @@ async function fetchScorecard() {
 }
 
 function renderScorecard(sc) {
-  const el = document.getElementById('v7-scorecard');
+  const el = document.getElementById('scorecard');
   if (!el) return;
-  document.getElementById('v7-since').textContent = `since ${sc.since} · day ${sc.days_live}`;
+  document.getElementById('sc-since').textContent = `since ${sc.since} · day ${sc.days_live}`;
   const wrColor = wr => wr >= 55 ? 'var(--g)' : wr >= 45 ? 'var(--a)' : 'var(--r)';
   const pnlColor = v => v >= 0 ? 'var(--g)' : 'var(--r)';
   const fmtR = r => (r >= 0 ? '+' : '') + r.toFixed(2) + 'R';
@@ -703,30 +680,12 @@ function renderScorecard(sc) {
   </tr>`;
   const wk = sc.week.total;
   el.innerHTML = `<table class="tbl">
+    <colgroup><col style="width:28%"><col style="width:16%"><col style="width:12%"><col style="width:14%"><col style="width:9%"><col style="width:21%"></colgroup>
     <thead><tr><th>Setup</th><th style="text-align:center">W/L</th><th style="text-align:center">Win%</th><th style="text-align:center">Avg R</th><th style="text-align:center">PF</th><th style="text-align:right">P&L</th></tr></thead>
     <tbody>${sc.setups.map(s => row(s.label, s)).join('')}</tbody>
     <tfoot>${row('TOTAL', sc.total, true)}</tfoot>
   </table>
-  <div style="font-size:10px;color:var(--t3);margin-top:8px">This week: <span style="color:var(--t2)">${wk.wins}W / ${wk.losses}L</span> · <span style="color:${pnlColor(wk.pnl)}">${fmt$(wk.pnl)} (${fmtR(wk.total_r)})</span> · R = P&amp;L ÷ planned risk ($500, Mid Cont $250) · Telegram scorecard Fridays 4pm CT</div>`;
-}
-
-// ── Patch open-trade rows with live unrealized PNL ─────────
-function patchOpenTradeRows() {
-  if (!window._openDetails) return;
-  document.querySelectorAll('#trades-body tr[data-open="1"]').forEach(row => {
-    const instr = row.getAttribute('data-instrument');
-    const dir   = row.getAttribute('data-direction');
-    const live  = window._openDetails.find(o =>
-      o.instrument.toUpperCase() === instr && o.direction.toUpperCase() === dir
-    );
-    if (!live) return;
-    const cells = row.querySelectorAll('td');
-    if (cells[4]) {
-      const v = live.unrealized_pnl;
-      cells[4].style.color = v >= 0 ? 'var(--g)' : 'var(--r)';
-      cells[4].innerHTML = fmt$(v) + ' <span style="font-size:10px;color:var(--t3)">live</span>';
-    }
-  });
+  <div style="font-size:10px;color:var(--t3);margin-top:8px">This week: <span style="color:var(--t2)">${wk.wins}W / ${wk.losses}L</span> · <span style="color:${pnlColor(wk.pnl)}">${fmt$(wk.pnl)} (${fmtR(wk.total_r)})</span> · R = P&amp;L ÷ dollars risked · Telegram scorecard Fridays 4pm CT</div>`;
 }
 
 function updateAllTimeStats(trades) {
@@ -743,12 +702,15 @@ function updateAllTimeStats(trades) {
     const el = document.getElementById(id);
     if (el) el.textContent = wlStr;
   });
+  const pnl = closed.reduce((s, t) => s + (t.pnl || 0), 0);
+  const atEl = document.getElementById('paper-alltime-pnl');
+  if (atEl) { atEl.textContent = fmt$(pnl) + ' this strategy'; atEl.style.color = pnl >= 0 ? 'var(--g)' : 'var(--r)'; }
 }
 
 // ── Equity curve ───────────────────────────────────────────
 function buildEquityCurve(trades) {
-  // Anchor all curve values to the live OANDA realized balance
-  const anchorBal = Math.round(window._oandaBalance || PAPER_START);
+  // The last point of the curve is the current paper balance
+  const anchorBal = Math.round(window._paperBalance || PAPER_START);
 
   if (!trades || !trades.length) {
     const today = new Date();
@@ -772,7 +734,7 @@ function buildEquityCurve(trades) {
     rawPoints.push({ label: d.toLocaleDateString('en-US',{month:'short',day:'numeric'}), bal: Math.round(bal) });
   });
 
-  // Offset every point so the last one sits exactly at the OANDA balance
+  // Offset every point so the last one sits exactly at the balance
   const offset = anchorBal - rawPoints[rawPoints.length - 1].bal;
   const points  = rawPoints.map(p => ({ label: p.label, bal: p.bal + offset }));
 
@@ -813,36 +775,25 @@ function setR(k, el) {
 function renderTradeHistory(trades) {
   const body  = document.getElementById('trades-body');
   const tcEl  = document.getElementById('trade-count');
-  if (!trades || !trades.length) return;
+  if (!trades || !trades.length) {
+    tcEl.textContent = '0 trades';
+    return;
+  }
   tcEl.textContent = trades.length + ' trade' + (trades.length !== 1 ? 's' : '');
   body.innerHTML = '';
   [...trades].reverse().slice(0, 25).forEach(t => {
     const result = t.result || '';
     const isOpen = result === 'OPEN' || !result;
 
-    // For open trades, overlay live unrealized PNL from OANDA
-    let displayPnl = t.pnl || 0;
-    let pnlSuffix  = '';
-    if (isOpen && window._openDetails) {
-      const live = window._openDetails.find(o =>
-        o.instrument.toUpperCase() === (t.instrument||'').toUpperCase() &&
-        o.direction.toUpperCase()  === (t.direction||'').toUpperCase()
-      );
-      if (live) { displayPnl = live.unrealized_pnl; pnlSuffix = ' <span style="font-size:10px;color:var(--t3)">live</span>'; }
-    }
-
     const resultClass = result.includes('TP') ? 'bd2 bg2' : result.includes('SL') ? 'bd2 br2' : isOpen ? 'bd2 bb3' : 'bd2 bdim';
     const displayTime = t.date ? t.date.slice(5,16).replace(' ',' ') : t.time || '--';
     const row = document.createElement('tr');
-    row.setAttribute('data-instrument', (t.instrument||'').toUpperCase());
-    row.setAttribute('data-direction',  (t.direction||'').toUpperCase());
-    row.setAttribute('data-open', isOpen ? '1' : '0');
     row.innerHTML = `
       <td style="color:var(--t3);font-size:11px">${displayTime}</td>
       <td style="font-weight:700">${t.instrument||'--'}</td>
-      <td style="color:${t.direction==='LONG'?'var(--g)':'var(--r)'};font-weight:700">${t.direction||'--'}</td>
-      <td style="text-align:center">${t.lot_size||'--'}</td>
-      <td style="color:${displayPnl>=0?'var(--g)':'var(--r)'};font-weight:700">${fmt$(displayPnl)}${pnlSuffix}</td>
+      <td style="font-weight:700">${SETUP_NAMES[t.setup]}</td>
+      <td style="text-align:center">${t.risk_usd ? '$' + Math.round(t.risk_usd) : '--'}</td>
+      <td style="color:${isOpen?'var(--t3)':(t.pnl||0)>=0?'var(--g)':'var(--r)'};font-weight:700">${isOpen ? '--' : fmt$(t.pnl||0)}</td>
       <td><span class="${resultClass}">${result||'OPEN'}</span></td>`;
     body.appendChild(row);
   });
@@ -852,17 +803,16 @@ function renderTradeHistory(trades) {
 function addSignalRow(ls) {
   const body = document.getElementById('signal-body');
   if (body.querySelector('.empty')) body.innerHTML = '';
-  const dir = ls.direction || '';
   const row = document.createElement('tr');
   row.className = 'signal-new';
   row.innerHTML = `
     <td style="color:var(--t3)">${ls.time||'--'}</td>
     <td style="font-weight:700">${ls.instrument||'--'}</td>
-    <td style="color:${dir==='LONG'?'var(--g)':'var(--r)'};font-weight:700">${dir}</td>
+    <td style="font-weight:700">${SETUP_NAMES[ls.setup]}</td>
     <td style="text-align:center">${ls.lot_size||'--'}</td>
     <td>${ls.price||'--'}</td>
     <td style="color:var(--r)">${ls.sl||'--'}</td>
-    <td style="color:var(--b)">${ls.rr||'--'}</td>`;
+    <td style="color:var(--b)">${ls.tp1||'--'}</td>`;
   body.prepend(row);
   while (body.rows.length > 10) body.deleteRow(body.rows.length - 1);
 }
@@ -910,19 +860,7 @@ function renderSessionBreakdown(trades) {
   const sBuckets = bucket(closed, t => inferSession(t));
   const iBuckets = bucket(closed, t => t.instrument || 'Unknown');
 
-  function setupToModel(s) {
-    s = (s || '').toLowerCase();
-    if (s === 'bos' || s === '') return 'A — BOS';
-    if (s === 'spring' || s === 'upthrust') return 'B — Wyckoff';
-    if (s === 'bos_div') return 'C — BOS+Div';
-    if (s === 'mid_bos') return 'D — Mid Retest';
-    if (s === 'box_fade' || s === 'box_break') return 'E — Box Break';
-    if (s === 'range_rev') return 'F — Range Reversal';
-    if (s === 'mid_cont') return 'G — Mid Continuation';
-    return 'A — BOS';
-  }
-  const mBuckets = bucket(closed, t => setupToModel(t.setup));
-  const MODEL_ORDER = ['A — BOS', 'B — Wyckoff', 'C — BOS+Div', 'D — Mid Retest', 'E — Box Break', 'F — Range Reversal', 'G — Mid Continuation'];
+  const mBuckets = bucket(closed, t => SETUP_NAMES[t.setup]);
 
   const totalTrades = closed.length;
   const totalWins   = closed.filter(t => (t.result||'').includes('TP')).length;
@@ -965,10 +903,10 @@ function renderSessionBreakdown(trades) {
   </tr></tfoot>`;
 
   const _emptyBucket = {wins:0, losses:0, pnl:0};
-  const mKeys = [...MODEL_ORDER, ...Object.keys(mBuckets).filter(m => !MODEL_ORDER.includes(m))];
+  const mKeys = Object.values(SETUP_NAMES);
 
   el.innerHTML = `<div style="margin-bottom:20px">
-    <div style="font-size:10px;letter-spacing:1.5px;color:var(--t3);font-weight:700;margin-bottom:8px;text-transform:uppercase">By Entry Model</div>
+    <div style="font-size:10px;letter-spacing:1.5px;color:var(--t3);font-weight:700;margin-bottom:8px;text-transform:uppercase">By Setup</div>
     <table class="tbl">${thead}<tbody>${mKeys.map(m => mkRow(m, mBuckets[m] || _emptyBucket)).join('')}</tbody>${tfoot}</table>
   </div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
@@ -1274,9 +1212,8 @@ function renderCOT(items) {
     // directions is a real warning sign on its own, independent of what
     // Lev Funds/Non-Commercial are doing -- corrected 2026-09-11, this was
     // previously computed (comm_bias/retail_bias above) but never actually
-    // interpreted as a signal anywhere on the dashboard. Informational for
-    // all instruments; the live strategy only acts on it for US500/US30
-    // (backtest-validated scope, see pine_script_paper_v5.pine).
+    // interpreted as a signal anywhere on the dashboard. Informational only:
+    // the strategy does not use it.
     let commRetailWarnHtml = '';
     if (item.comm_bias === 'Bearish' && item.retail_bias === 'Bullish') {
       commRetailWarnHtml = `<div style="font-size:10px;color:#ef5350;margin-top:4px;font-weight:700;letter-spacing:.5px;border-left:2px solid #ef5350;padding-left:5px">⚠ SMART MONEY BEARISH vs RETAIL BULLISH</div>`;

@@ -1,7 +1,6 @@
 import db
 from config import (
-    RISK_PER_TRADE, PAPER_ACCOUNT_SIZE,
-    MAX_DAILY_LOSS, MAX_WEEKLY_LOSS,
+    PAPER_ACCOUNT_SIZE,
 )
 
 
@@ -74,83 +73,6 @@ paper_state = {
 _save_state()
 
 
-# ── Instrument config ──────────────────────────────────────
-PAPER_INSTRUMENT_CONFIG = {
-    # Metals
-    "XAUUSD": {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    "GC":     {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    "MGC":    {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    "XAGUSD": {"pip_value": 0.50,  "pip_size": 0.01,   "default_sl_pips": 20},
-    # Indices
-    "US100":  {"pip_value": 1.00,  "pip_size": 1.0,    "default_sl_pips": 20},
-    "NQ":     {"pip_value": 1.00,  "pip_size": 1.0,    "default_sl_pips": 20},
-    "MNQ":    {"pip_value": 2.00,  "pip_size": 0.25,   "default_sl_pips": 20},
-    "US30":   {"pip_value": 1.00,  "pip_size": 1.0,    "default_sl_pips": 20},
-    "YM":     {"pip_value": 1.00,  "pip_size": 1.0,    "default_sl_pips": 20},
-    "MYM":    {"pip_value": 0.50,  "pip_size": 1.0,    "default_sl_pips": 20},
-    "US500":  {"pip_value": 1.00,  "pip_size": 0.1,    "default_sl_pips": 20},
-    "ES":     {"pip_value": 50.00, "pip_size": 0.25,   "default_sl_pips": 20},
-    "MES":    {"pip_value": 5.00,  "pip_size": 0.25,   "default_sl_pips": 20},
-    # Commodities
-    "USOIL":  {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    "CL":     {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    "MCL":    {"pip_value": 1.00,  "pip_size": 0.01,   "default_sl_pips": 20},
-    # Forex — pip_value per UNIT per pip; output = UNITS (integer)
-    # min_sl_pips: minimum SL width used for sizing — prevents tiny SLs from
-    # creating enormous unit counts that blow through the $500 risk cap on slippage.
-    # OANDA stopLossOnFill is always set at the actual Pine Script SL price.
-    "EURUSD": {"pip_value": 0.0001,    "pip_size": 0.0001, "default_sl_pips": 20, "min_sl_pips": 15, "forex": True},
-    "GBPUSD": {"pip_value": 0.0001,    "pip_size": 0.0001, "default_sl_pips": 20, "min_sl_pips": 15, "forex": True},
-    "NZDUSD": {"pip_value": 0.0001,    "pip_size": 0.0001, "default_sl_pips": 20, "min_sl_pips": 15, "forex": True},
-    "USDJPY": {"pip_value": 0.0000625, "pip_size": 0.01,   "default_sl_pips": 20, "min_sl_pips": 15, "forex": True},
-    "EURNZD": {"pip_value": 0.0000583, "pip_size": 0.0001, "default_sl_pips": 20, "min_sl_pips": 20, "forex": True},
-    # USDCAD: USD is base (like USDJPY), pip_value = pip_size / rate, computed
-    # at the live OANDA rate (~1.4109) on 2026-07-21, added 2026-07-21.
-    "USDCAD": {"pip_value": 0.0000709, "pip_size": 0.0001, "default_sl_pips": 20, "min_sl_pips": 15, "forex": True},
-    # Crypto
-    "BTCUSD": {"pip_value": 1.00,  "pip_size": 1.0,    "default_sl_pips": 20},
-}
-
-
-def check_paper_risk(instrument: str, sl_pips: int = None, risk_pct: float = RISK_PER_TRADE) -> dict:
-    cfg = PAPER_INSTRUMENT_CONFIG.get(instrument.upper())
-    if not cfg:
-        return {"allowed": False, "reason": f"Unknown instrument: {instrument}"}
-
-    sl = sl_pips or cfg["default_sl_pips"]
-    sl_for_sizing = max(sl, cfg.get("min_sl_pips", 0))
-    risk_dollars = paper_state["account_balance"] * risk_pct
-    raw = risk_dollars / (sl_for_sizing * cfg["pip_value"])
-
-    if cfg.get("forex"):
-        lot_size = max(1, round(raw))
-    else:
-        lot_size = max(0.01, round(raw, 2))
-
-    return {
-        "allowed":      True,
-        "lot_size":     lot_size,
-        "risk_dollars": round(risk_dollars, 2),
-        "sl_pips":      sl,
-    }
-
-
-# ── Limit checks ───────────────────────────────────────────
-
-def is_daily_limit_hit() -> tuple:
-    daily_loss = -(paper_state.get("daily_pnl", 0.0))
-    if daily_loss >= MAX_DAILY_LOSS:
-        return True, f"daily loss limit ${daily_loss:,.0f} / ${MAX_DAILY_LOSS:,.0f}"
-    return False, ""
-
-
-def is_weekly_limit_hit() -> tuple:
-    weekly_loss = -(paper_state.get("weekly_pnl", 0.0))
-    if weekly_loss >= MAX_WEEKLY_LOSS:
-        return True, f"weekly loss limit ${weekly_loss:,.0f} / ${MAX_WEEKLY_LOSS:,.0f}"
-    return False, ""
-
-
 # ── State mutation ─────────────────────────────────────────
 
 def record_sl_hit(instrument: str):
@@ -173,6 +95,7 @@ def record_paper_signal(payload: dict):
         "time":       datetime.now(ct).strftime("%H:%M"),
         "instrument": payload.get("symbol", payload.get("instrument", "")),
         "direction":  payload.get("direction", ""),
+        "setup":      payload.get("setup", ""),
         "price":      payload.get("entry_price", payload.get("price")),
         "sl":         payload.get("stop_loss", payload.get("sl")),
         "tp1":        payload.get("tp1"),

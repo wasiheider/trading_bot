@@ -27,31 +27,26 @@ PICKMYTRADE_ACCOUNT_ID = os.getenv("PICKMYTRADE_ACCOUNT_ID", "")
 
 # ── Risk ──────────────────────────────────────────────────
 RISK_PER_TRADE = 0.005   # 0.5% per trade ($500 on $100k)
-MID_CONT_RISK_PER_TRADE = 0.0025   # 0.25% for v7 Mid Continuation (smaller range play)
 
-# ── Risk Limits (breach = signals still fire, OANDA skipped) ──
+# ── Strategy (pine_script_2027.pine), replaced v7 on 2026-12-19 ──
+STRATEGY_START = "2026-12-20"   # dashboard and scorecard count trades from here
+# setup -> markets it may trade. Longs only, RISK_PER_TRADE each. One open trade
+# per setup and market, so a market on both lists can hold two trades.
+LONG_SETUPS = {
+    "hl_long": {   # Higher Low
+        "USDCAD", "XAUUSD", "NZDUSD", "GBPJPY", "BTCUSD", "EURJPY", "EURNZD",
+        "GBPUSD", "US30", "USOIL", "USDJPY", "US500", "XAGUSD", "US100",
+    },
+    "box_long": {  # Box Break
+        "US100", "US500", "US30", "XAUUSD", "XAGUSD", "BTCUSD", "USDJPY", "GBPUSD",
+    },
+}
+
+# ── Loss levels flagged in the daily report ───────────────
 MAX_DAILY_LOSS  = 4000.0  # $4,000 daily loss (4% of $100k)
 MAX_WEEKLY_LOSS = 10000.0  # $10,000 weekly loss (10% of $100k)
 
 # ── Stale OPEN cleanup ─────────────────────────────────────
-# v7 holds trades up to 1440 1H bars (~60 trading days, ~85 calendar days), so a
-# log-only trade is only stale once it is older than that. Was 120h (purge) and
-# 4h (startup), which deleted live v7 trades from the ledger. Changed 2026-12-19.
+# Trades can stay open 1440 1H bars (~60 trading days, ~85 calendar days), so a
+# row is only stale once it is older than that.
 STALE_OPEN_HOURS = 100 * 24
-
-# ── Entry D (mid_bos) LONG confirmation filter — added 2026-07-22 ──
-# Backtest on 150 trades (2026-06-19 to 2026-07-22) found mid_bos LONG entries
-# that fill too close to the range midpoint lose money as a group (skipped-
-# bucket PNL negative at every threshold tested), while mid_bos SHORT shows
-# the opposite pattern (skipped-bucket PNL strongly positive) — so this is
-# intentionally LONG-only. Value is the minimum entry-price distance above
-# the range midpoint, as % of range size, required for a mid_bos LONG signal
-# to be taken. Market regime (currently choppy/downtrending) can shift this
-# relationship — revisit in a few months once there's a fresh batch of
-# mid_bos LONG trades to re-check against.
-#
-# Disabled 2026-08-13 (user call: market sentiment/regime has moved on from
-# the backtest window above) — threshold kept for reference / easy re-enable,
-# not deleted.
-MID_BOS_LONG_FILTER_ENABLED = False
-MID_BOS_LONG_MIN_MID_DIST_PCT = 5.0

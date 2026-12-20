@@ -1,0 +1,517 @@
+// =============================================================================
+// 2027 STRATEGY (tag 12/19) — two long-only setups on 1H charts. Replaces v7.
+//
+//   Range = high / low of the last 90 Daily bars (same range as v7).
+//
+//   1. HIGHER LOW (14 markets)
+//        4H close above the last 4H swing high, off the range low (the BOS)
+//        -> pullback of at least 50% of the move up from the range low
+//        -> the pullback holds above the range low (a higher low)
+//        -> 1H close above the last 1H swing high inside the pullback = LONG
+//        Stop under the higher low. Needs at least 1R of room to the range high.
+//   2. BOX BREAK (8 markets)
+//        1H close above the range high = LONG, once per leg.
+//        Stop 3 x ATR below (or the range low if that is closer).
+//
+//   Exits, both setups: half off at 3R, the rest at 10R, stop to +1R once price
+//   has traded 2R, close after 1440 1H bars (~60 trading days).
+//   One open trade per setup, so one market can hold both at the same time.
+//
+// ALERTS ARE OFF until the webhook token is entered in the settings. Enter it
+// only after the server and the FTMO EA support "hl_long" and "box_long".
+// Alert condition: "alert() function calls only".
+// =============================================================================
+
+//@version=6
+strategy(
+     title             = "2027 Longs — Higher Low + Box Break",
+     shorttitle        = "LONGS-2027",
+     overlay           = true,
+     initial_capital   = 100000,
+     currency          = currency.USD,
+     pyramiding        = 2,
+     close_entries_rule = "ANY",
+     default_qty_type  = strategy.fixed,
+     default_qty_value = 0.01,
+     margin_long       = 1,
+     margin_short      = 1,
+     max_bars_back     = 3000,
+     max_labels_count  = 300
+ )
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+trade_from     = input.time(timestamp("2026-12-20T17:00:00-06:00"), "Take entries only after (move back to backtest)", group="Trading")
+risk_pct       = input.float(0.5,  "Risk per trade (% of the $100K paper account)", group="Trading", minval=0.05, maxval=2.0, step=0.05)
+hl_enabled     = input.bool(true,  "Higher Low setup on", group="Trading")
+bb_enabled     = input.bool(true,  "Box Break setup on",  group="Trading")
+wh_token       = input.string("",  "Webhook token (blank = alerts off)", group="Trading", display=display.none)
+
+range_lookback = input.int(90,     "Range = high/low of the last N Daily bars", group="Rules", minval=20, maxval=100)
+major_lookback = input.int(250,    "Major high/low lookback (Daily bars) after a 2-pivot break", group="Rules", minval=50, maxval=1000)
+major_piv_len  = input.int(5,      "Daily pivot length (2-pivot break)", group="Rules", minval=2, maxval=20)
+pullback_pct   = input.float(50.0, "Higher Low: smallest pullback (%)", group="Rules", minval=10.0, maxval=90.0, step=5.0)
+setup_days     = input.int(60,     "Higher Low: days allowed after the BOS", group="Rules", minval=5, maxval=120)
+min_room_r     = input.float(1.0,  "Higher Low: least room to the range high (R)", group="Rules", minval=0.0, step=0.5)
+bb_sl_atr      = input.float(3.0,  "Box Break: stop distance cap (x ATR14)", group="Rules", minval=0.5, step=0.5)
+bb_max_ext     = input.float(30.0, "Box Break: skip if the close is beyond the range by (% of range)", group="Rules", minval=5.0, step=5.0)
+
+tp1_r          = input.float(3.0,  "First target (R), closes half", group="Exits", minval=1.0, step=0.5)
+tp2_r          = input.float(10.0, "Second target (R), closes the rest", group="Exits", minval=2.0, step=0.5)
+lock_at_r      = input.float(2.0,  "Move the stop once price trades (R)", group="Exits", minval=0.5, step=0.5)
+lock_to_r      = input.float(1.0,  "...to this profit (R)", group="Exits", minval=0.0, step=0.5)
+max_hold_bars  = input.int(1440,   "Close after N 1H bars", group="Exits", minval=24)
+
+show_levels    = input.bool(true, "Show range and trade levels", group="Display")
+show_signals   = input.bool(true, "Show signals and exits",      group="Display")
+show_status    = input.bool(true, "Show status box",             group="Display")
+
+// =============================================================================
+// MARKET
+// =============================================================================
+_has(txt) => str.contains(str.upper(syminfo.ticker), txt)
+sym = _has("NAS100") or _has("US100") ? "US100" :
+     _has("SPX500") or _has("US500") ? "US500" :
+     _has("US30") ? "US30" :
+     _has("WTICO") or _has("USOIL") ? "USOIL" :
+     _has("XAUUSD") ? "XAUUSD" :
+     _has("XAGUSD") ? "XAGUSD" :
+     _has("BTCUSD") ? "BTCUSD" :
+     _has("USDCAD") ? "USDCAD" :
+     _has("NZDUSD") ? "NZDUSD" :
+     _has("GBPJPY") ? "GBPJPY" :
+     _has("EURJPY") ? "EURJPY" :
+     _has("EURNZD") ? "EURNZD" :
+     _has("GBPUSD") ? "GBPUSD" :
+     _has("USDJPY") ? "USDJPY" : "NONE"
+
+hl_market = sym != "NONE"
+bb_market = sym == "US100" or sym == "US500" or sym == "US30" or sym == "XAUUSD" or sym == "XAGUSD" or sym == "BTCUSD" or sym == "USDJPY" or sym == "GBPUSD"
+tf_ok     = timeframe.period == "60"
+
+// Smallest Higher Low stop = 15 pips, with the pip sizes used in the 10-year test.
+pip = switch sym
+    "US100"  => 1.0
+    "US500"  => 1.0
+    "US30"   => 1.0
+    "BTCUSD" => 0.1
+    "XAUUSD" => 0.01
+    "XAGUSD" => 0.01
+    "USOIL"  => 0.01
+    "USDJPY" => 0.01
+    "EURJPY" => 0.01
+    "GBPJPY" => 0.01
+    => 0.0001
+min_stop = pip * 15
+
+atr_now = ta.atr(14)
+usd_per = nz(request.currency_rate(syminfo.currency, "USD", ignore_invalid_currency=true), 1.0)
+p_fmt(float v) => na(v) ? "--" : str.tostring(v, format.mintick)
+
+// =============================================================================
+// RANGE — last CLOSED Daily bar only (no repaint). Same code as v7, including
+// the 2-pivot switch to the 250-day extreme.
+// =============================================================================
+_leg() =>
+    float hi = ta.highest(high, range_lookback)
+    float lo = ta.lowest(low, range_lookback)
+    int   ht = time[-ta.highestbars(high, range_lookback)]
+    int   lt = time[-ta.lowestbars(low, range_lookback)]
+    int   ml = math.min(major_lookback, bar_index + 1)
+    float mhi = ta.highest(high, ml)
+    float mlo = ta.lowest(low, ml)
+    float _pl = ta.pivotlow(low, major_piv_len, major_piv_len)
+    float _ph = ta.pivothigh(high, major_piv_len, major_piv_len)
+    int   _pt = time[major_piv_len]
+    var float pl1 = na
+    var float pl2 = na
+    var int   pl1_t = na
+    var bool  pl1_b = false
+    var bool  pl2_b = false
+    var float ph1 = na
+    var float ph2 = na
+    var int   ph1_t = na
+    var bool  ph1_b = false
+    var bool  ph2_b = false
+    if not na(_pl)
+        pl2   := pl1
+        pl2_b := pl1_b
+        pl1   := _pl
+        pl1_t := _pt
+        pl1_b := false
+    if not na(_ph)
+        ph2   := ph1
+        ph2_b := ph1_b
+        ph1   := _ph
+        ph1_t := _pt
+        ph1_b := false
+    if not na(pl1) and close < pl1
+        pl1_b := true
+    if not na(pl2) and close < pl2
+        pl2_b := true
+    if not na(ph1) and close > ph1
+        ph1_b := true
+    if not na(ph2) and close > ph2
+        ph2_b := true
+    float lo_out = pl1_b and pl2_b and lt > pl1_t ? math.min(lo, nz(mlo, lo)) : lo
+    float hi_out = ph1_b and ph2_b and ht > ph1_t ? math.max(hi, nz(mhi, hi)) : hi
+    [hi_out[1], lo_out[1], ht[1], lt[1]]
+[rng_hi, rng_lo, rng_hi_t, rng_lo_t] = request.security(syminfo.tickerid, "D", _leg(), lookahead=barmerge.lookahead_on)
+range_ok  = not na(rng_hi) and not na(rng_lo) and rng_hi > rng_lo
+range_mid = (rng_hi + rng_lo) / 2
+
+// =============================================================================
+// 4H SWING HIGHS — 4H bars built from the 1H bars on New York hours (17, 21, 1,
+// 5, 9, 13), the same 4H bars the 10-year test used on every market.
+// Swing = higher than the 5 bars before it, not lower than the 5 after it.
+// =============================================================================
+var array<float> h4_hi = array.new_float()   // last element = the 4H bar in progress
+var array<int>   h4_t  = array.new_int()
+var float sw4   = na                          // latest confirmed 4H swing high
+var int   sw4_t = na
+
+ny_hour = hour(time, "America/New_York")
+h4_open = time - ((ny_hour + 3) % 4) * 3600000
+h4_end  = ny_hour % 4 == 0                    // this 1H bar completes its 4H bar
+
+_is_swing(array<float> a) =>
+    bool ok = false
+    int  n  = array.size(a)
+    if n >= 11
+        float c = array.get(a, n - 6)
+        ok := true
+        for k = 1 to 5
+            if array.get(a, n - 6 - k) >= c or array.get(a, n - 6 + k) > c
+                ok := false
+                break
+    ok
+
+new_h4 = array.size(h4_t) == 0 ? true : array.last(h4_t) != h4_open
+if new_h4
+    if _is_swing(h4_hi)
+        sw4   := array.get(h4_hi, array.size(h4_hi) - 6)
+        sw4_t := array.get(h4_t,  array.size(h4_t) - 6)
+    array.push(h4_hi, high)
+    array.push(h4_t, h4_open)
+    if array.size(h4_hi) > 12
+        array.shift(h4_hi)
+        array.shift(h4_t)
+else
+    array.set(h4_hi, array.size(h4_hi) - 1, math.max(array.last(h4_hi), high))
+if h4_end and _is_swing(h4_hi)
+    sw4   := array.get(h4_hi, array.size(h4_hi) - 6)
+    sw4_t := array.get(h4_t,  array.size(h4_t) - 6)
+
+// 1H swing highs, same definition.
+var array<float> h1_v = array.new_float()
+var array<int>   h1_t = array.new_int()
+bool h1_swing = bar_index >= 10
+if h1_swing
+    for k = 1 to 5
+        if high[5 + k] >= high[5] or high[5 - k] > high[5]
+            h1_swing := false
+            break
+if h1_swing
+    array.push(h1_v, high[5])
+    array.push(h1_t, time[5])
+    if array.size(h1_v) > 400
+        array.shift(h1_v)
+        array.shift(h1_t)
+
+// =============================================================================
+// SETUP 1: HIGHER LOW
+// =============================================================================
+var float key_lo  = na        // range low this setup is built on
+var int   key_lt  = na
+var int   low_t   = na        // 1H bar that made the range low
+var bool  lo_lost = false     // range low broken since
+var bool  bos_ok  = false
+var int   bos_t   = na
+var float bos_lvl = na
+var float top_v   = na        // high since the range low
+var int   top_t   = na
+var float pb_lo   = na        // low of the pullback since that high
+var int   pb_t    = na
+var float used_lo = na        // pullback low that already gave a signal
+
+if range_ok and (na(key_lo) or rng_lo != key_lo or rng_lo_t != key_lt)
+    key_lo  := rng_lo
+    key_lt  := rng_lo_t
+    lo_lost := false
+    bos_ok  := false
+    bos_lvl := na
+    used_lo := na
+    // Rebuild the move up from the low out of the bars already printed.
+    int   j  = 0
+    float mn = low
+    int   bk = math.min(bar_index, 2800)
+    if bk > 0
+        for i = 1 to bk
+            if time[i] < rng_lo_t
+                break
+            if low[i] <= mn
+                mn := low[i]
+                j  := i
+    low_t := time[j]
+    top_v := high[j]
+    top_t := time[j]
+    pb_lo := low[j]
+    pb_t  := time[j]
+    if j > 0
+        for i = j - 1 to 0
+            if high[i] > top_v
+                top_v := high[i]
+                top_t := time[i]
+                pb_lo := low[i]
+                pb_t  := time[i]
+            else if low[i] < pb_lo
+                pb_lo := low[i]
+                pb_t  := time[i]
+
+float trig = na               // 1H swing high to break
+bool  hl_raw = false
+if range_ok
+    if low < rng_lo
+        lo_lost := true
+    if high > top_v
+        top_v := high
+        top_t := time
+        pb_lo := low
+        pb_t  := time
+    else if low < pb_lo
+        pb_lo := low
+        pb_t  := time
+    // BOS: 4H close above the latest 4H swing high, swing in the lower half.
+    if h4_end and not bos_ok and not lo_lost and not na(sw4)
+        if sw4_t >= low_t - 14400000 and close > sw4 and range_mid > sw4
+            bos_ok  := true
+            bos_t   := time_close
+            bos_lvl := sw4
+    // Latest 1H swing high between the top and the pullback low.
+    int n1 = array.size(h1_v)
+    if n1 > 0
+        for i = n1 - 1 to 0
+            if array.get(h1_t, i) <= top_t
+                break
+            if array.get(h1_t, i) < pb_t
+                trig := array.get(h1_v, i)
+                break
+
+pb_deep = range_ok and (top_v - rng_lo) * pullback_pct / 100.0 <= top_v - pb_lo
+in_time = bos_ok and time - bos_t < setup_days * 86400000
+if in_time and not lo_lost and pb_deep and not na(trig) and (na(used_lo) or used_lo != pb_lo)
+    hl_raw := close > trig and close[1] <= trig
+
+hl_sl   = math.min(pb_lo - atr_now * 0.1, close - min_stop)
+hl_risk = close - hl_sl
+hl_room = (rng_hi - close) / hl_risk
+if hl_raw
+    used_lo := pb_lo
+hl_sig = hl_raw and hl_room >= min_room_r
+
+// =============================================================================
+// SETUP 2: BOX BREAK
+// =============================================================================
+// One break per leg: a range high that only extends while the leg is up keeps
+// the break used; any other range change resets it.
+var bool bb_used = false
+if range_ok and not na(rng_hi[1]) and (rng_hi != rng_hi[1] or rng_lo != rng_lo[1])
+    if not (rng_hi_t > rng_lo_t and rng_hi > rng_hi[1])
+        bb_used := false
+bb_sl   = math.max(rng_lo, close - atr_now * bb_sl_atr)
+bb_risk = close - bb_sl
+bb_sig  = bb_market and range_ok and not bb_used and close > rng_hi and close[1] <= rng_hi and
+     close <= rng_hi + (rng_hi - rng_lo) * bb_max_ext / 100.0 and bb_risk > 0
+if range_ok and close > rng_hi
+    bb_used := true
+
+// =============================================================================
+// TRADES — followed bar by bar with the rules of the 10-year test (the stop is
+// checked first inside a bar). Alerts come from here; the strategy.* orders
+// mirror the same levels for the Strategy Tester.
+// =============================================================================
+type Trade
+    string id
+    string setup
+    bool   live   = false
+    float  entry  = na
+    float  stop   = na
+    float  risk   = na
+    int    bar0   = 0
+    bool   half   = false
+    bool   locked = false
+    float  banked = 0.0
+
+var Trade hl = Trade.new("HL", "hl_long")
+var Trade bb = Trade.new("BB", "box_long")
+
+alerts_on = wh_token != ""
+
+_orders(Trade t) =>
+    if not t.half
+        strategy.exit(t.id + " half", from_entry=t.id, qty_percent=50, limit=t.entry + tp1_r * t.risk, stop=t.stop, comment_profit=t.id + " half at target 1", comment_loss=t.id + " stop")
+    strategy.exit(t.id + " rest", from_entry=t.id, limit=t.entry + tp2_r * t.risk, stop=t.stop, comment_profit=t.id + " target 2", comment_loss=t.id + " stop")
+
+_send(Trade t, string evt, float px) =>
+    if alerts_on
+        alert('{"event":"' + evt + '","account":"PAPER","symbol":"' + sym +
+             '","direction":"LONG","setup":"' + t.setup +
+             '","price":'     + p_fmt(px) +
+             ',"stop_loss":'  + p_fmt(t.stop) +
+             ',"r":'          + str.tostring(t.banked, "0.00") +
+             ',"token":"'     + wh_token + '"}', alert.freq_all)
+
+_open(Trade t, float sl) =>
+    t.live   := true
+    t.entry  := close
+    t.stop   := sl
+    t.risk   := close - sl
+    t.bar0   := bar_index
+    t.half   := false
+    t.locked := false
+    t.banked := 0.0
+    float units = math.max(0.01, math.round(strategy.initial_capital * risk_pct / 100.0 / (t.risk * syminfo.pointvalue * usd_per), 2))
+    strategy.entry(t.id, strategy.long, qty=units, comment=t.id)
+    _orders(t)
+    if alerts_on
+        alert('{"event":"entry_filled","account":"PAPER","symbol":"' + sym +
+             '","direction":"LONG","setup":"' + t.setup + '","timeframe":"60"' +
+             ',"lot_size":'        + str.tostring(units) +
+             ',"risk_pct":'        + str.tostring(risk_pct) +
+             ',"entry_price":'     + p_fmt(t.entry) +
+             ',"stop_loss":'       + p_fmt(t.stop) +
+             ',"tp1":'             + p_fmt(t.entry + tp1_r * t.risk) +
+             ',"tp2":'             + p_fmt(t.entry + tp2_r * t.risk) +
+             ',"tp1_close_pct":50' +
+             ',"rr_to_tp1":'       + str.tostring(tp1_r) +
+             ',"sl_lock_trigger":' + p_fmt(t.entry + lock_at_r * t.risk) +
+             ',"sl_lock_to":'      + p_fmt(t.entry + lock_to_r * t.risk) +
+             ',"range_high":'      + p_fmt(rng_hi) +
+             ',"range_low":'       + p_fmt(rng_lo) +
+             ',"token":"'          + wh_token + '"}', alert.freq_all)
+
+// Follows one open trade over this bar. Returns the exit text ("" = nothing closed).
+_follow(Trade t) =>
+    string txt = ""
+    if t.live and bar_index > t.bar0
+        float left = t.half ? 0.5 : 1.0
+        if low <= t.stop
+            float px = math.min(open, t.stop)
+            t.banked := t.banked + left * (px - t.entry) / t.risk
+            t.live   := false
+            txt      := (t.locked ? " stopped in profit " : " stopped ")
+            _send(t, "sl_hit", px)
+        else
+            if not t.half and high >= t.entry + tp1_r * t.risk
+                t.half   := true
+                t.banked := t.banked + 0.5 * tp1_r
+                t.locked := true
+                t.stop   := math.max(t.stop, t.entry + lock_to_r * t.risk)
+                txt      := " half off "
+                _send(t, "tp1_hit", t.entry + tp1_r * t.risk)
+            if t.half and high >= t.entry + tp2_r * t.risk
+                t.banked := t.banked + 0.5 * tp2_r
+                t.live   := false
+                txt      := " target 2 "
+                _send(t, "tp2_hit", t.entry + tp2_r * t.risk)
+            if t.live and not t.locked and high >= t.entry + lock_at_r * t.risk
+                t.locked := true
+                t.stop   := math.max(t.stop, t.entry + lock_to_r * t.risk)
+                _send(t, "sl_moved", t.stop)
+            if t.live and bar_index - t.bar0 >= max_hold_bars
+                t.banked := t.banked + (t.half ? 0.5 : 1.0) * (close - t.entry) / t.risk
+                t.live   := false
+                txt      := " time exit "
+                _send(t, "time_exit", close)
+        if t.live
+            _orders(t)
+        else
+            strategy.close(t.id, comment=t.id + " close")
+        if txt != ""
+            txt := t.id + txt + (t.banked > 0 ? "+" : "") + str.tostring(t.banked, "0.0") + "R"
+    txt
+
+hl_out = _follow(hl)
+bb_out = _follow(bb)
+
+can_trade = tf_ok and time_close >= trade_from
+hl_entry  = hl_sig and can_trade and hl_enabled and hl_market and not hl.live
+bb_entry  = bb_sig and can_trade and bb_enabled and not bb.live
+if hl_entry
+    _open(hl, hl_sl)
+if bb_entry
+    _open(bb, bb_sl)
+
+// =============================================================================
+// DISPLAY
+// =============================================================================
+plotshape(show_signals and hl_entry, "Higher Low long", shape.triangleup, location.belowbar, color.aqua,    size=size.normal)
+plotshape(show_signals and bb_entry, "Box Break long",  shape.triangleup, location.belowbar, color.fuchsia, size=size.normal)
+if show_signals and hl_entry
+    label.new(bar_index, low, "HIGHER LOW | stop " + p_fmt(hl.stop) + " | 3R " + p_fmt(hl.entry + tp1_r * hl.risk) + " | 10R " + p_fmt(hl.entry + tp2_r * hl.risk),
+         color=color.new(color.aqua, 20), textcolor=color.black, style=label.style_label_up, size=size.small)
+if show_signals and bb_entry
+    label.new(bar_index, low, "BOX BREAK | stop " + p_fmt(bb.stop) + " | 3R " + p_fmt(bb.entry + tp1_r * bb.risk) + " | 10R " + p_fmt(bb.entry + tp2_r * bb.risk),
+         color=color.new(color.fuchsia, 20), textcolor=color.white, style=label.style_label_up, size=size.small)
+if show_signals and hl_out != ""
+    label.new(bar_index, high, hl_out, color=hl.banked > 0 ? color.new(color.green, 20) : color.new(color.red, 20), textcolor=color.white, style=label.style_label_down, size=size.small)
+if show_signals and bb_out != ""
+    label.new(bar_index, high, bb_out, color=bb.banked > 0 ? color.new(color.green, 20) : color.new(color.red, 20), textcolor=color.white, style=label.style_label_down, size=size.small)
+
+plot(show_levels and hl.live ? hl.entry : na, "HL entry",    color=color.aqua,    style=plot.style_linebr)
+plot(show_levels and hl.live ? hl.stop  : na, "HL stop",     color=color.red,     style=plot.style_linebr, linewidth=2)
+plot(show_levels and hl.live ? hl.entry + tp1_r * hl.risk : na, "HL target 1", color=color.green, style=plot.style_linebr)
+plot(show_levels and bb.live ? bb.entry : na, "BB entry",    color=color.fuchsia, style=plot.style_linebr)
+plot(show_levels and bb.live ? bb.stop  : na, "BB stop",     color=color.maroon,  style=plot.style_linebr, linewidth=2)
+plot(show_levels and bb.live ? bb.entry + tp1_r * bb.risk : na, "BB target 1", color=color.lime, style=plot.style_linebr)
+
+_trade_txt(Trade t) =>
+    "IN TRADE from " + p_fmt(t.entry) + ", stop " + p_fmt(t.stop) + (t.half ? ", half off, rest to " + p_fmt(t.entry + tp2_r * t.risk) : ", half off at " + p_fmt(t.entry + tp1_r * t.risk))
+
+hl_txt = not hl_market ? "not traded on this market" :
+     not range_ok ? "building range" :
+     hl.live ? _trade_txt(hl) :
+     lo_lost ? "range low broken, waiting for the new range" :
+     not bos_ok ? (not na(sw4) and sw4 < range_mid and sw4_t >= low_t - 14400000 ? "waiting for a 4H close above " + p_fmt(sw4) : "waiting for a 4H swing high in the lower half") :
+     not in_time ? "BOS too old, waiting for a new range low" :
+     not pb_deep ? "BOS done, waiting for a pullback to " + p_fmt(top_v - (top_v - rng_lo) * pullback_pct / 100.0) :
+     not na(used_lo) and used_lo == pb_lo ? "this pullback already gave its signal" :
+     na(trig) ? "pullback deep enough, waiting for a 1H swing high" :
+     "READY: long on a 1H close above " + p_fmt(trig) + ", stop under " + p_fmt(pb_lo)
+bb_txt = not bb_market ? "not traded on this market" :
+     not range_ok ? "building range" :
+     bb.live ? _trade_txt(bb) :
+     bb_used ? "break already used on this leg" :
+     "long on a 1H close above " + p_fmt(rng_hi)
+
+draw_now = barstate.islast or barstate.islastconfirmedhistory
+var line  ln_hi  = na
+var line  ln_mid = na
+var line  ln_lo  = na
+var line  ln_go  = na
+var table info_tbl = table.new(position.bottom_right, 2, 4, bgcolor=color.new(color.black, 15), border_width=1)
+if draw_now
+    line.delete(ln_hi)
+    line.delete(ln_mid)
+    line.delete(ln_lo)
+    line.delete(ln_go)
+    if show_levels and range_ok
+        int x1 = math.min(rng_hi_t, rng_lo_t)
+        if x1 >= time
+            x1 := time[1]
+        ln_hi  := line.new(x1, rng_hi,    time, rng_hi,    xloc=xloc.bar_time, extend=extend.right, color=color.red,   width=2)
+        ln_mid := line.new(x1, range_mid, time, range_mid, xloc=xloc.bar_time, extend=extend.right, color=color.gray,  width=1, style=line.style_dashed)
+        ln_lo  := line.new(x1, rng_lo,    time, rng_lo,    xloc=xloc.bar_time, extend=extend.right, color=color.green, width=2)
+        float go = in_time and pb_deep and not lo_lost ? trig : not bos_ok and not lo_lost ? sw4 : na
+        if not na(go) and hl_market and not hl.live
+            ln_go := line.new(time[20], go, time, go, xloc=xloc.bar_time, extend=extend.right, color=color.aqua, width=2, style=line.style_dotted)
+    if show_status
+        table.cell(info_tbl, 0, 0, "LONGS-2027 (12/19)", text_color=color.white)
+        table.cell(info_tbl, 1, 0, tf_ok ? sym + " 1H" : "WRONG TIMEFRAME: use 1H", text_color=tf_ok ? color.white : color.red)
+        table.cell(info_tbl, 0, 1, "Higher Low", text_color=color.aqua)
+        table.cell(info_tbl, 1, 1, hl_txt, text_color=hl.live ? color.yellow : color.white)
+        table.cell(info_tbl, 0, 2, "Box Break", text_color=color.fuchsia)
+        table.cell(info_tbl, 1, 2, bb_txt, text_color=bb.live ? color.yellow : color.white)
+        table.cell(info_tbl, 0, 3, "Alerts", text_color=color.gray)
+        table.cell(info_tbl, 1, 3, (alerts_on ? "ON" : "OFF (no token)") + " | risk " + str.tostring(risk_pct) + "%", text_color=alerts_on ? color.lime : color.gray)

@@ -1,5 +1,7 @@
 # Trading Bot — Wyckoff Range Strategy (Paper Trading POC)
 
+> **Outdated (2026-12-19):** the bot now trades only Higher Low and Box Break longs. See `CLAUDE.md`. What follows describes the old v5 bot.
+
 A TradingView-to-OANDA paper trading bot validating a Wyckoff range strategy before any manual live prop firm trading. The bot cannot execute on prop firms (FTMO, TPT/Apex have no order API) — OANDA demo is the only live execution target.
 
 ## Architecture

@@ -81,25 +81,24 @@ def weekly_summary():
         f"Trades: <code>{len(closed)}</code> ({len(wins)}W / {len(losses)}L)\n"
         f"Win Rate: <code>{wr}%</code>\n"
         f"Week P&L: {pnl_emoji} <code>${pnl:+,.2f}</code>\n"
-        f"Balance: <code>${balance:,.2f}</code>\n"
-        f"\n<i>POC validation — 2-week window</i> 🤖"
+        f"Balance: <code>${balance:,.2f}</code>"
     )
     send_telegram(msg)
     log("Weekly summary sent")
 
 
-# ── v7 Scorecard (Friday 4:00 PM CT) ──────────────────────
+# ── Scorecard (Friday 4:00 PM CT) ──────────────────────
 
-def v7_scorecard():
+def weekly_scorecard():
     if ct_now().weekday() != 4:
         return
     import scorecard
     try:
         sc = scorecard.compute(db.load_trades(), ct_now())
         send_telegram(scorecard.telegram_message(sc))
-        log("v7 scorecard sent")
+        log("scorecard sent")
     except Exception as e:
-        log(f"v7 scorecard failed: {e}")
+        log(f"scorecard failed: {e}")
 
 
 # ── Heartbeat ──────────────────────────────────────────────
@@ -114,17 +113,10 @@ def heartbeat():
 
 # ── Scheduler ──────────────────────────────────────────────
 
-def purge_stale_non_forex_opens():
-    import oanda
-    forex_instruments = set(oanda.INSTRUMENT_MAP.keys())
-    deleted = db.delete_stale_non_forex_opens(forex_instruments, min_age_hours=STALE_OPEN_HOURS)
+def purge_stale_opens():
+    deleted = db.delete_stale_opens(min_age_hours=STALE_OPEN_HOURS)
     if deleted:
-        log(f"[scheduler] Purged {deleted} stale non-forex OPEN/UNKNOWN trade(s)")
-
-
-def reconcile_oanda():
-    from server import reconcile_oanda_trades
-    reconcile_oanda_trades()
+        log(f"[scheduler] Purged {deleted} stale OPEN/UNKNOWN trade(s)")
 
 
 def _safe(job):
@@ -143,12 +135,11 @@ def _safe(job):
 def run_scheduler():
     schedule.every().day.at("05:00").do(_safe(midnight_reset))
     schedule.every().day.at("20:50").do(_safe(weekly_summary))
-    schedule.every().day.at("21:00").do(_safe(v7_scorecard))
+    schedule.every().day.at("21:00").do(_safe(weekly_scorecard))
     schedule.every().hour.do(_safe(heartbeat))
-    schedule.every(6).hours.do(_safe(purge_stale_non_forex_opens))
-    schedule.every().hour.do(_safe(reconcile_oanda))
+    schedule.every(6).hours.do(_safe(purge_stale_opens))
 
-    log("Scheduler started — midnight reset 00:00 CT | weekly summary Fri 15:50 CT | v7 scorecard Fri 16:00 CT | heartbeat hourly | stale-open purge every 6h")
+    log("Scheduler started — midnight reset 00:00 CT | weekly summary Fri 15:50 CT | scorecard Fri 16:00 CT | heartbeat hourly | stale-open purge every 6h")
 
     while True:
         schedule.run_pending()

@@ -100,15 +100,19 @@ def init_db():
             updated_at  TIMESTAMP DEFAULT NOW()
         );
     """)
-    # v7 range_rev SL lock levels, passed through /latest-signal to the FTMO EA
+    # Stop lock levels, passed through /latest-signal to the FTMO EA
     # (added 2026-10-08 -- the EA read them but the server never stored them).
     cur.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS sl_lock_trigger REAL")
     cur.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS sl_lock_to REAL")
+    # Dollars at risk on a long trade: its P&L is Pine's R times this (2026-12-19).
+    cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS risk_usd REAL")
     # Ensure bot_state always has exactly one row
     cur.execute("INSERT INTO bot_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     cur.execute("INSERT INTO cot_cache (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     cur.execute("INSERT INTO earnings_cache (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     _migrate_20261219_rev_losses(cur)
+    _migrate_20261219_drop_last_v7(cur)
+    _migrate_20261219_fresh_balance(cur)
     conn.commit()
     cur.close()
     conn.close()
@@ -152,6 +156,39 @@ def _migrate_20261219_rev_losses(cur):
     print(f"[db] Migration 20261219 applied: balance {delta:+.2f}, total_losses -1", flush=True)
 
 
+def _migrate_20261219_drop_last_v7(cur):
+    """One-time: delete the last open v7 trade (US100 long of 2026-12-17, row 364).
+
+    User request 2026-12-19, when v7 was replaced. It had no booked P&L, so the
+    balance does not change. Left alone if it closed in the meantime.
+    """
+    cur.execute("INSERT INTO migrations (name) VALUES ('20261219_drop_last_v7') ON CONFLICT DO NOTHING")
+    if cur.rowcount == 0:
+        return
+    cur.execute("""
+        DELETE FROM trades WHERE id = 364 AND instrument = 'US100' AND direction = 'LONG'
+           AND setup = 'range_rev' AND result = 'OPEN'
+    """)
+    print(f"[db] Migration drop_last_v7: {cur.rowcount} row deleted", flush=True)
+
+
+def _migrate_20261219_fresh_balance(cur):
+    """One-time: start the 2027 strategy at $100,000 with zeroed counters (user, 2026-12-19).
+
+    The old balance ($111,809) came from retired strategies. Trade rows are kept.
+    """
+    cur.execute("INSERT INTO migrations (name) VALUES ('20261219_fresh_balance') ON CONFLICT DO NOTHING")
+    if cur.rowcount == 0:
+        return
+    cur.execute("""
+        UPDATE bot_state SET account_balance = 100000, daily_pnl = 0, weekly_pnl = 0,
+               daily_signals = 0, daily_wins = 0, daily_losses = 0, total_wins = 0,
+               total_losses = 0, weekly_sl_hits = 0, sl_hits_today = '{}', last_signal = 'null'
+        WHERE id = 1
+    """)
+    print("[db] Migration fresh_balance: paper balance set to $100,000", flush=True)
+
+
 # ── Trade CRUD ─────────────────────────────────────────────
 
 def append_trade(trade: dict):
@@ -161,11 +198,11 @@ def append_trade(trade: dict):
         INSERT INTO trades (
             time, date, instrument, direction, timeframe,
             price, sl, tp1, tp2, bos_level, range_high, range_low,
-            lot_size, setup, result, pnl, oanda_trade_id
+            lot_size, setup, result, pnl, oanda_trade_id, risk_usd
         ) VALUES (
             %(time)s, %(date)s, %(instrument)s, %(direction)s, %(timeframe)s,
             %(price)s, %(sl)s, %(tp1)s, %(tp2)s, %(bos_level)s, %(range_high)s, %(range_low)s,
-            %(lot_size)s, %(setup)s, %(result)s, %(pnl)s, %(oanda_trade_id)s
+            %(lot_size)s, %(setup)s, %(result)s, %(pnl)s, %(oanda_trade_id)s, %(risk_usd)s
         )
     """, {
         "time":           trade.get("time"),
@@ -185,25 +222,8 @@ def append_trade(trade: dict):
         "result":         trade.get("result", "OPEN"),
         "pnl":            trade.get("pnl", 0),
         "oanda_trade_id": trade.get("oanda_trade_id"),
+        "risk_usd":       trade.get("risk_usd"),
     })
-    conn.commit()
-    cur.close()
-    conn.close()
-
-
-def update_trade(instrument: str, direction: str, result: str, pnl: float):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-        UPDATE trades SET result = %s, pnl = %s
-        WHERE id = (
-            SELECT id FROM trades
-            WHERE UPPER(instrument) = UPPER(%s)
-              AND UPPER(direction)  = UPPER(%s)
-              AND result IN ('OPEN', 'UNKNOWN')
-            ORDER BY id DESC LIMIT 1
-        )
-    """, (result, pnl or 0, instrument, direction))
     conn.commit()
     cur.close()
     conn.close()
@@ -212,10 +232,7 @@ def update_trade(instrument: str, direction: str, result: str, pnl: float):
 def force_resolve_trade(trade_id: int, result: str = "FAILED", pnl: float = 0) -> bool:
     """
     Manually resolve a single trade by ID to a terminal, non-blocking result.
-    For clearing a trade stuck at OPEN with no oanda_trade_id (e.g. a hard
-    order-placement failure logged before the 2026-07-20 fix) -- there is no
-    automatic cleanup for forex OPEN trades (close_stale_non_forex_opens /
-    delete_stale_non_forex_opens are both scoped to non-forex only).
+    For clearing a trade stuck at OPEN because its exit alert never arrived.
     Returns True if a row was updated, False if no matching row existed.
     """
     conn = get_conn()
@@ -231,55 +248,19 @@ def force_resolve_trade(trade_id: int, result: str = "FAILED", pnl: float = 0) -
     return updated
 
 
-def get_oanda_trade_id(instrument: str, direction: str):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT oanda_trade_id FROM trades
-        WHERE UPPER(instrument) = UPPER(%s)
-          AND UPPER(direction)  = UPPER(%s)
-          AND result = 'OPEN'
-        ORDER BY id DESC LIMIT 1
-    """, (instrument, direction))
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    return row[0] if row else None
-
-
-def get_open_row(instrument: str, direction: str):
-    """Newest OPEN/UNKNOWN row for this instrument and direction, or None."""
+def get_open_long_row(instrument: str, setup: str):
+    """The OPEN row of one long setup on one market, or None."""
     conn = get_conn()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute("""
         SELECT * FROM trades
-        WHERE UPPER(instrument) = UPPER(%s) AND UPPER(direction) = UPPER(%s)
-          AND result IN ('OPEN', 'UNKNOWN')
+        WHERE UPPER(instrument) = UPPER(%s) AND setup = %s AND result = 'OPEN'
         ORDER BY id DESC LIMIT 1
-    """, (instrument, direction))
+    """, (instrument, setup))
     row = cur.fetchone()
     cur.close()
     conn.close()
     return dict(row) if row else None
-
-
-def known_oanda_ids() -> set:
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT DISTINCT oanda_trade_id FROM trades WHERE oanda_trade_id IS NOT NULL")
-    ids = {r[0] for r in cur.fetchall()}
-    cur.close()
-    conn.close()
-    return ids
-
-
-def set_oanda_trade_id(trade_id: int, oanda_trade_id: str):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("UPDATE trades SET oanda_trade_id = %s WHERE id = %s", (oanda_trade_id, trade_id))
-    conn.commit()
-    cur.close()
-    conn.close()
 
 
 def resolve_if_open(trade_id: int, result: str, pnl: float) -> bool:
@@ -293,31 +274,6 @@ def resolve_if_open(trade_id: int, result: str, pnl: float) -> bool:
     cur.close()
     conn.close()
     return updated
-
-
-def has_open_trade(instrument: str, direction: str = None, include_unknown: bool = False) -> bool:
-    states = ('OPEN', 'UNKNOWN') if include_unknown else ('OPEN',)
-    conn = get_conn()
-    cur = conn.cursor()
-    if direction:
-        cur.execute("""
-            SELECT 1 FROM trades
-            WHERE UPPER(instrument) = UPPER(%s)
-              AND UPPER(direction)  = UPPER(%s)
-              AND result = ANY(%s)
-            LIMIT 1
-        """, (instrument, direction, list(states)))
-    else:
-        cur.execute("""
-            SELECT 1 FROM trades
-            WHERE UPPER(instrument) = UPPER(%s)
-              AND result = ANY(%s)
-            LIMIT 1
-        """, (instrument, list(states)))
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    return row is not None
 
 
 def load_trades() -> list:
@@ -354,51 +310,22 @@ def open_trade_count() -> int:
     return count
 
 
-def close_stale_non_forex_opens(forex_instruments: set, min_age_hours: int = 4):
-    """
-    Mark non-forex OPEN trades as UNKNOWN only if they are older than min_age_hours.
-    Fresh trades (entered recently) are left OPEN so lifecycle webhooks can still resolve them.
-    """
-    conn = get_conn()
-    cur = conn.cursor()
-    threshold = datetime.now(timezone.utc) - timedelta(hours=min_age_hours)
-    cur.execute("""
-        UPDATE trades SET result = 'UNKNOWN', pnl = 0
-        WHERE result = 'OPEN'
-          AND (oanda_trade_id IS NULL OR oanda_trade_id = '')
-          AND UPPER(instrument) != ALL(%s)
-          AND created_at < %s
-    """, (list(forex_instruments), threshold))
-    affected = cur.rowcount
-    conn.commit()
-    cur.close()
-    conn.close()
-    if affected:
-        print(f"[db] Closed {affected} stale non-forex OPEN trade(s) → UNKNOWN", flush=True)
-    return affected
-
-
-def delete_stale_non_forex_opens(forex_instruments: set, min_age_hours: int = 120) -> int:
-    """
-    Delete non-forex OPEN or UNKNOWN trades older than min_age_hours.
-    Runs on a schedule so stale log-only positions don't linger on the dashboard.
-    """
+def delete_stale_opens(min_age_hours: int) -> int:
+    """Delete OPEN/UNKNOWN rows older than min_age_hours, whose exit alert never came."""
     conn = get_conn()
     cur = conn.cursor()
     threshold = datetime.now(timezone.utc) - timedelta(hours=min_age_hours)
     cur.execute("""
         DELETE FROM trades
         WHERE result IN ('OPEN', 'UNKNOWN')
-          AND (oanda_trade_id IS NULL OR oanda_trade_id = '')
-          AND UPPER(instrument) != ALL(%s)
           AND created_at < %s
-    """, (list(forex_instruments), threshold))
+    """, (threshold,))
     deleted = cur.rowcount
     conn.commit()
     cur.close()
     conn.close()
     if deleted:
-        print(f"[db] Deleted {deleted} stale non-forex OPEN/UNKNOWN trade(s)", flush=True)
+        print(f"[db] Deleted {deleted} stale OPEN/UNKNOWN trade(s)", flush=True)
     return deleted
 
 
@@ -506,41 +433,24 @@ def log_signal(data: dict):
         print(f"[db] log_signal failed: {e}", flush=True)
 
 
-def get_latest_signals(instruments: list, max_age_hours: int = 6) -> dict:
+def get_latest_long_signals(max_age_hours: int = 6) -> dict:
+    """Latest long signal per market and setup, keyed "US100_hl_long".
+
+    The keys never match the plain "US100" key the pre-2027 EA looked for, so
+    that EA cannot trade these by the wrong rules.
     """
-    Latest signal per instrument, for the MT5 EA to poll. Signals older than
-    max_age_hours are excluded — a setup that's gone stale (EA was offline,
-    price has moved on) should never be blindly executed on a live account.
-    """
-    result = {i.upper(): None for i in instruments}
     conn = get_conn()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     threshold = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
     cur.execute("""
-        SELECT DISTINCT ON (UPPER(symbol)) id, ts, symbol, direction, setup, timeframe,
-               entry_price, stop_loss, tp1, tp2, rr_to_tp1, bos_level,
-               sl_lock_trigger, sl_lock_to
+        SELECT DISTINCT ON (UPPER(symbol), setup) id AS signal_id, ts AS timestamp,
+               UPPER(symbol) AS symbol, direction, setup, timeframe, entry_price, stop_loss,
+               tp1, tp2, sl_lock_trigger, sl_lock_to
         FROM signals
-        WHERE UPPER(symbol) = ANY(%s) AND created_at >= %s
-        ORDER BY UPPER(symbol), id DESC
-    """, (list(instruments), threshold))
-    for row in cur.fetchall():
-        result[row["symbol"].upper()] = {
-            "signal_id":   row["id"],
-            "symbol":      row["symbol"].upper(),
-            "direction":   row["direction"],
-            "setup":       row["setup"],
-            "timeframe":   row["timeframe"],
-            "entry_price": row["entry_price"],
-            "stop_loss":   row["stop_loss"],
-            "tp1":         row["tp1"],
-            "tp2":         row["tp2"],
-            "rr_to_tp1":   row["rr_to_tp1"],
-            "bos_level":   row["bos_level"],
-            "sl_lock_trigger": row["sl_lock_trigger"],
-            "sl_lock_to":  row["sl_lock_to"],
-            "timestamp":   row["ts"],
-        }
+        WHERE setup IN ('hl_long', 'box_long') AND created_at >= %s
+        ORDER BY UPPER(symbol), setup, id DESC
+    """, (threshold,))
+    result = {f"{r['symbol']}_{r['setup']}": dict(r) for r in cur.fetchall()}
     cur.close()
     conn.close()
     return result

@@ -2,55 +2,22 @@
 //| FTMO_Signal_EA.mq5                                                |
 //|                                                                    |
 //| Polls the trading_bot Railway server's GET /latest-signal for     |
-//| entry signals (13 non-micro instruments, same set as the paper    |
-//| bot) and trades them on the FTMO MT5 account.                     |
+//| entry signals (14 instruments, see BotSymbols below) and trades    |
+//| them on the FTMO MT5 account.                                      |
 //|                                                                    |
-//| Exit management is entirely local, driven by live broker price:   |
-//|   - At entry: SL = signal stop_loss, TP = signal tp2 (broker-side |
-//|     safety net for both floor and ceiling, works even if this EA  |
-//|     is not running).                                              |
-//|   - While running: at TP1, close 50%. Since v7 (2026-09-28) the   |
-//|     SL stays at the original stop after TP1 -- breakeven move and |
-//|     trailing are off by default (InpBreakevenAtTP1/InpTrailEnabled).|
-//|   - No dependency on the server after the entry signal arrives.   |
+//| Trades two long-only setups from pine_script_2027.pine:            |
+//|   hl_long  = Higher Low, box_long = Box Break (replaced v7 on      |
+//|   2026-12-19).                                                     |
+//| Entry at market, skipped if price is more than InpMaxEntryDriftR   |
+//| from the signal. Stop and 10R target sit at the broker. The EA     |
+//| closes half at 3R, moves the stop to +1R once 2R trades, and closes|
+//| after InpMaxHoldBars H1 bars. Each setup has its own magic number  |
+//| (base +1 / +2), so one symbol can hold both on a hedging account.  |
 //|                                                                    |
-//| v7 (2026-10-02): range_rev is ALSO single-target -- Pine sends the |
-//| 1:3 TP as "tp1" with no "tp2", plus sl_lock_trigger / sl_lock_to.  |
-//| Broker TP = tp1. Once live price reaches the trigger (1:2), the EA |
-//| moves the SL to the lock level (1:1) once -- see ManageSlLocks().  |
-//| Lock levels are stored as R-multiples so they stay right even when |
-//| the entry falls back to a market order at a different price.       |
-//| mid_cont keeps two targets (50% at tp1, rest at tp2, SL unmoved).  |
-//|                                                                    |
-//| 2026-10-17: range_rev with a "tp2" (opposite range extreme) closes |
-//| tp1_close_pct (90%) at tp1 (1:3), broker TP = tp2 for the runner,  |
-//| and the runner's SL sits at the 1:1 lock after TP1. A range_rev   |
-//| signal without tp2 stays single-target at tp1.                     |
-//|                                                                    |
-//| EXCEPTION -- box_break (Entry E) signals are single-target: Pine  |
-//| never sends a tp2 for them (s_tp2 := na, full close at tp1, no    |
-//| partial/trail split). Broker TP is set to tp1 directly and no     |
-//| local tp1-partial-close bookkeeping is registered for these       |
-//| trades -- the broker's own TP order handles the full exit.        |
-//| (Bug found live 2026-09-17: USOIL box_break short -- JsonNum()    |
-//| returns 0 for the absent "tp2" key, which the old code then used  |
-//| as a real price, producing an invalid negative TP on the market-  |
-//| order fallback and, more importantly, mismanaging every box_break |
-//| trade that *did* get placed as if it were a two-target trade.)    |
-//|                                                                    |
-//| If the pending (limit/stop) entry order is rejected -- typically  |
-//| because price already ran past the level between signal detection |
-//| and order placement (poll delay + request round-trip) -- falls    |
-//| back to an immediate market order with the same SL/TP, matching   |
-//| oanda.py's existing fallback for the paper bot. Confirmed live     |
-//| 2026-07-05: a SellLimit on US500.sim was rejected [invalid price]  |
-//| with no fallback before this fix was added.                       |
-//|                                                                    |
-//| Drawdown guardrail (independent of and tighter than FTMO's real   |
-//| $500 daily / $1,000 overall limits on this $10K eval account, for |
-//| this first live run): blocks new entries and force-closes every   |
-//| EA position/order the moment daily loss hits $250 or overall loss |
-//| hits $500, then halts permanently until manually restarted.       |
+//| Drawdown guardrail, just inside FTMO's $500 daily / $1,000 overall |
+//| limits on this $10K account (user 2026-12-19): blocks new entries  |
+//| and force-closes every EA position/order the moment daily loss hits|
+//| $450 or overall loss hits $900, then halts until restarted.        |
 //|                                                                    |
 //| SETUP REQUIRED before running:                                    |
 //|   1. Tools > Options > Expert Advisors > "Allow WebRequest for    |
@@ -67,23 +34,21 @@
 
 input string InpServerURL      = "https://tradingbot-production-1e5a.up.railway.app/latest-signal";
 input int    InpPollSeconds    = 30;
-input double InpRiskPercent    = 0.5;       // % of account balance risked per trade, every symbol ($50 on a $10K account) -- v7, 2026-09-28
+input double InpRiskPercent    = 0.5;       // % of account balance risked per trade, every symbol ($50 on a $10K account)
 input int    InpMagicNumber    = 20260704;
 input int    InpMaxSlippagePts = 20;
-input int    InpPendingExpiryMinutes = 30;  // pending LIMIT/STOP orders cancel if unfilled this long (was end-of-day; late fills on a stale price context were diverging badly from paper's modeled entry -- see 2026-09-11 analysis)
 
-// FTMO $10K eval account drawdown guardrail -- deliberately tighter than the
-// account's real limits ($500 daily / $1,000 overall) for this first live
-// run. On breach: all EA positions/pending orders are force-closed and the
+// FTMO $10K eval account drawdown guardrail -- $450 / $900 since 2026-12-19
+// (was $250 / $500), leaving a margin under FTMO's $500 daily / $1,000 overall.
+// On breach: all EA positions/pending orders are force-closed and the
 // EA halts permanently (requires manual restart to resume).
-input double InpDailyLossLimit   = 250;   // USD, resets each trading day
-input double InpOverallLossLimit = 500;   // USD, from account inception balance
+input double InpDailyLossLimit   = 450;   // USD, resets each trading day
+input double InpOverallLossLimit = 900;   // USD, from account inception balance
 input int    InpDailyResetHourServer = 22; // server-time hour for 6pm ET/5pm CT daily reset (server clock confirmed ~= UTC 2026-07-04; this is 22 during US daylight time, shifts to 23 if the broker server doesn't observe US DST when it ends)
 
 // Broker symbol name overrides -- FTMO eval account uses a ".sim" suffix on
 // every symbol (confirmed 2026-07-04). If this changes on a funded/live
 // account, edit these back to match Market Watch.
-input string InpSymbolMap_EURUSD = "EURUSD.sim";
 input string InpSymbolMap_GBPUSD = "GBPUSD.sim";
 input string InpSymbolMap_USDJPY = "USDJPY.sim";
 input string InpSymbolMap_EURNZD = "EURNZD.sim";
@@ -96,18 +61,10 @@ input string InpSymbolMap_US30   = "US30.sim";
 input string InpSymbolMap_US500  = "US500.sim";
 input string InpSymbolMap_USOIL  = "USOIL.sim";
 input string InpSymbolMap_BTCUSD = "BTCUSD.sim";
+input string InpSymbolMap_GBPJPY = "GBPJPY.sim";
+input string InpSymbolMap_EURJPY = "EURJPY.sim";
 
-// v7 (2026-09-28): SL stays at the original stop after TP1, matching the
-// paper strategy -- both off by default, kept as toggles for rollback to v5.
-input bool   InpBreakevenAtTP1 = false;
-input bool   InpTrailEnabled   = false;
-
-// Trailing rule (only when InpTrailEnabled): SL stays at breakeven until peak
-// reaches 1.5R, only then locks to 1R and trails 0.5R behind peak from there.
-input double InpTrailArmR   = 1.5;
-input double InpTrailGapR   = 0.5;
-
-// v7 time exit (2026-10-08): close any EA position still open this many H1
+// Time exit (2026-10-08): close any EA position still open this many H1
 // bars after it filled, every setup -- matches the Pine script's max_hold_bars
 // so FTMO doesn't keep holding a trade the paper strategy already closed. 0 = off.
 input int    InpMaxHoldBars = 1440;  // ~60 trading days of H1 bars (user 2026-10-18: caps swap costs + smaller drawdown; 3-yr replay +21.4R, DD -13.1R). 0 = off
@@ -118,18 +75,23 @@ input int    InpMaxHoldBars = 1440;  // ~60 trading days of H1 bars (user 2026-1
 // $50.34-risk signal vs a $49.17 budget). Anything further over is skipped.
 input double InpMinLotOveragePct = 10.0;
 
+input double InpMaxEntryDriftR  = 0.25;  // skip if price is further than this from the signal price (x the stop distance)
+
 CTrade trade;
 
-#define BOT_SYMBOL_COUNT 13
+#define BOT_SYMBOL_COUNT 14
 string BotSymbols[BOT_SYMBOL_COUNT] = {
-   "EURUSD", "GBPUSD", "USDJPY", "EURNZD", "NZDUSD", "USDCAD",
-   "XAUUSD", "XAGUSD", "US100", "US30", "US500", "USOIL", "BTCUSD"
+   "GBPUSD", "USDJPY", "EURNZD", "NZDUSD", "USDCAD",
+   "XAUUSD", "XAGUSD", "US100", "US30", "US500", "USOIL", "BTCUSD",
+   "GBPJPY", "EURJPY"
 };
+string LongSetups[2] = { "hl_long", "box_long" };   // magic = InpMagicNumber + 1 / + 2
+
+bool IsOurMagic(long magic) { return magic >= InpMagicNumber && magic <= InpMagicNumber + 2; }
 
 //+------------------------------------------------------------------+
 string BrokerSymbolFor(string botSymbol)
   {
-   if(botSymbol == "EURUSD") return InpSymbolMap_EURUSD;
    if(botSymbol == "GBPUSD") return InpSymbolMap_GBPUSD;
    if(botSymbol == "USDJPY") return InpSymbolMap_USDJPY;
    if(botSymbol == "EURNZD") return InpSymbolMap_EURNZD;
@@ -142,6 +104,8 @@ string BrokerSymbolFor(string botSymbol)
    if(botSymbol == "US500")  return InpSymbolMap_US500;
    if(botSymbol == "USOIL")  return InpSymbolMap_USOIL;
    if(botSymbol == "BTCUSD") return InpSymbolMap_BTCUSD;
+   if(botSymbol == "GBPJPY") return InpSymbolMap_GBPJPY;
+   if(botSymbol == "EURJPY") return InpSymbolMap_EURJPY;
    return botSymbol;
   }
 
@@ -277,13 +241,13 @@ void CloseAllAndHalt()
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
-      if(PositionSelectByTicket(ticket) && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber)
+      if(PositionSelectByTicket(ticket) && IsOurMagic(PositionGetInteger(POSITION_MAGIC)))
          trade.PositionClose(ticket);
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
       ulong ticket = OrderGetTicket(i);
-      if(OrderSelect(ticket) && OrderGetInteger(ORDER_MAGIC) == InpMagicNumber)
+      if(OrderSelect(ticket) && IsOurMagic(OrderGetInteger(ORDER_MAGIC)))
          trade.OrderDelete(ticket);
      }
    GlobalVariableSet("ftmo_ea_halted", 1);
@@ -315,8 +279,7 @@ void OnTimer()
      }
 
    PollSignals();
-   ManageOpenPositions();
-   ManageSlLocks();
+   ManageLongs();
    ManageTimeExits();
   }
 
@@ -344,175 +307,173 @@ void PollSignals()
      }
    string json = CharArrayToString(result);
 
+   PollLongs(json);
+  }
+
+//+------------------------------------------------------------------+
+//| Long setups: entries                                               |
+//+------------------------------------------------------------------+
+void PollLongs(string json)
+  {
    for(int s = 0; s < BOT_SYMBOL_COUNT; s++)
-     {
-      string botSymbol = BotSymbols[s];
-      string block = ExtractSymbolBlock(json, botSymbol);
-      if(block == "") continue; // null / no recent signal
-
-      long signalId = JsonInt(block, "signal_id");
-      if(signalId <= GetLastSeenId(botSymbol)) continue; // already handled
-
-      SetLastSeenId(botSymbol, signalId); // mark seen immediately, even if entry fails below
-      TryEnter(botSymbol, block);
-     }
+      for(int k = 0; k < 2; k++)
+        {
+         string slot  = BotSymbols[s] + "_" + LongSetups[k];
+         string block = ExtractSymbolBlock(json, slot);
+         if(block == "") continue;
+         long signalId = JsonInt(block, "signal_id");
+         if(signalId <= GetLastSeenId(slot)) continue;
+         // false = market closed (5pm ET break): leave it unseen and try again next
+         // poll, until the server stops sending it. Everything else is final.
+         if(TryEnterLong(BotSymbols[s], k, block))
+            SetLastSeenId(slot, signalId);
+        }
   }
 
-//+------------------------------------------------------------------+
-//| Attempt to place an entry for a new signal                        |
-//+------------------------------------------------------------------+
-void TryEnter(string botSymbol, string block)
+// True if this setup already has a trade on the symbol. On a netting account a
+// second trade would merge into the first, so there any trade of ours blocks.
+bool HasLong(string brokerSymbol, long magic)
   {
-   string brokerSymbol = BrokerSymbolFor(botSymbol);
-   if(!SymbolSelect(brokerSymbol, true))
-     {
-      Print("Cannot select symbol ", brokerSymbol, " (bot symbol ", botSymbol,
-            ") -- check InpSymbolMap_* inputs match your broker's Market Watch names.");
-      return;
-     }
-
-   if(HasOpenExposure(brokerSymbol))
-     {
-      Print("Skipping ", botSymbol, " (", brokerSymbol, "): exposure already open -- one position/pending order per instrument.");
-      return;
-     }
-
-   string direction = JsonStr(block, "direction");
-   string setup      = JsonStr(block, "setup");
-   double entryPrice = JsonNum(block, "entry_price");
-   double stopLoss   = JsonNum(block, "stop_loss");
-   double tp1        = JsonNum(block, "tp1");
-   double tp2        = JsonNum(block, "tp2");
-   if(entryPrice <= 0 || stopLoss <= 0 || tp1 <= 0) { Print("Bad signal data for ", botSymbol); return; }
-
-   bool isLong = (direction == "LONG");
-   double slDistance = MathAbs(entryPrice - stopLoss);
-   if(slDistance <= 0) { Print("Zero SL distance for ", botSymbol); return; }
-
-   // box_break and v7 range_rev are single-target (Pine sends no tp2) -- use
-   // tp1 as the real, only take-profit rather than the phantom 0 JsonNum()
-   // returns for the missing "tp2" key. Any signal without a tp2 is treated
-   // the same way as a safety net.
-   bool isBoxBreak     = (setup == "box_break");
-   bool isSingleTarget = isBoxBreak || tp2 <= 0;
-   double orderTP      = isSingleTarget ? tp1 : tp2;
-
-   double lots = ComputeLotSize(botSymbol, brokerSymbol, slDistance, setup);
-   if(lots <= 0) { Print("Computed zero lot size for ", botSymbol); return; }
-
-   int digits = (int)SymbolInfoInteger(brokerSymbol, SYMBOL_DIGITS);
-   entryPrice = NormalizeDouble(entryPrice, digits);
-   stopLoss   = NormalizeDouble(stopLoss, digits);
-   orderTP    = NormalizeDouble(orderTP, digits);
-
-   datetime expiration = TimeCurrent() + InpPendingExpiryMinutes * 60;
-   string comment = "ftmo_ea_" + setup;
-   trade.SetExpertMagicNumber(InpMagicNumber);
-   trade.SetDeviationInPoints(InpMaxSlippagePts);
-
-   bool ok;
-   if(isBoxBreak)
-      ok = isLong
-         ? trade.BuyStop(lots, entryPrice, brokerSymbol, stopLoss, orderTP, ORDER_TIME_SPECIFIED, expiration, comment)
-         : trade.SellStop(lots, entryPrice, brokerSymbol, stopLoss, orderTP, ORDER_TIME_SPECIFIED, expiration, comment);
-   else
-      ok = isLong
-         ? trade.BuyLimit(lots, entryPrice, brokerSymbol, stopLoss, orderTP, ORDER_TIME_SPECIFIED, expiration, comment)
-         : trade.SellLimit(lots, entryPrice, brokerSymbol, stopLoss, orderTP, ORDER_TIME_SPECIFIED, expiration, comment);
-
-   if(!ok)
-     {
-      // Pending order rejected -- most likely price already ran past the level
-      // by the time this executed (signal detected -> poll delay -> request
-      // round-trip). Same fallback oanda.py already uses for the paper bot:
-      // retry immediately as a market order.
-      //
-      // Re-anchor SL/TP to the CURRENT market price rather than reusing the
-      // original (now-stale) absolute levels -- if price ran far enough to
-      // reject the pending order, the original orderTP can end up on the
-      // wrong side of the new fill price, which MT5 rejects as [Invalid
-      // stops] (found live, 2026-07-23: US500 SellLimit rejected [Invalid
-      // price], market fallback then rejected [Invalid stops] using the
-      // stale tp2). Preserve the original risk distance and reward distance
-      // so position sizing (computed from slDistance) and R:R stay correct.
-      Print("Pending order failed for ", botSymbol, ": ", trade.ResultRetcodeDescription(),
-            " -- falling back to market order.");
-      double tpDistance   = MathAbs(orderTP - entryPrice);
-      double currentPrice = isLong
-         ? SymbolInfoDouble(brokerSymbol, SYMBOL_ASK)
-         : SymbolInfoDouble(brokerSymbol, SYMBOL_BID);
-      double marketSL = NormalizeDouble(isLong ? currentPrice - slDistance : currentPrice + slDistance, digits);
-      double marketTP = NormalizeDouble(isLong ? currentPrice + tpDistance : currentPrice - tpDistance, digits);
-      ok = isLong
-         ? trade.Buy(lots, brokerSymbol, 0, marketSL, marketTP, comment)
-         : trade.Sell(lots, brokerSymbol, 0, marketSL, marketTP, comment);
-      if(!ok)
-        {
-         Print("Market order fallback also failed for ", botSymbol, ": ", trade.ResultRetcodeDescription());
-         return;
-        }
-     }
-
-   ulong orderTicket = trade.ResultOrder();
-   if(!isSingleTarget)
-     {
-      GlobalVariableSet("ftmo_ea_tp1_" + (string)orderTicket, tp1);
-      // range_rev runner (2026-10-17): close tp1_close_pct at TP1, runner SL at the 1:1 lock.
-      if(setup == "range_rev")
-        {
-         double pct = JsonNum(block, "tp1_close_pct");
-         GlobalVariableSet("ftmo_ea_tp1pct_" + (string)orderTicket, pct > 0 ? pct / 100.0 : 0.9);
-        }
-     }
-   // v7 range_rev SL lock, stored as R-multiples of the signal's own risk.
-   if(setup == "range_rev")
-     {
-      double lockTrig = JsonNum(block, "sl_lock_trigger");
-      double lockTo   = JsonNum(block, "sl_lock_to");
-      if(lockTrig > 0 && lockTo > 0)
-        {
-         GlobalVariableSet("ftmo_ea_locktrig_" + (string)orderTicket, MathAbs(lockTrig - JsonNum(block, "entry_price")) / slDistance);
-         GlobalVariableSet("ftmo_ea_lockto_"   + (string)orderTicket, MathAbs(lockTo   - JsonNum(block, "entry_price")) / slDistance);
-        }
-     }
-   // box_break: no tp1-partial GlobalVariable registered -- ManageOpenPositions()
-   // skips any ticket without one (see its GlobalVariableCheck(tp1Key) guard), so
-   // the broker's own TP order (= tp1, the single real target) handles the full
-   // close with zero local partial-close/breakeven/trail intervention.
-   Print("Placed ", direction, " ", setup, " order for ", botSymbol, " (", brokerSymbol,
-         ") @ ", entryPrice, " lots=", lots, " ticket=", orderTicket);
-  }
-
-//+------------------------------------------------------------------+
-//| True if we already have an open position or pending order on     |
-//| this symbol (enforces one position per instrument).               |
-//+------------------------------------------------------------------+
-bool HasOpenExposure(string brokerSymbol)
-  {
+   bool hedging = AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
    for(int i = 0; i < PositionsTotal(); i++)
      {
       ulong ticket = PositionGetTicket(i);
-      if(PositionSelectByTicket(ticket)
-         && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber
-         && PositionGetString(POSITION_SYMBOL) == brokerSymbol)
-        {
-         Print("HasOpenExposure(", brokerSymbol, "): blocked by open POSITION ticket ", ticket);
-         return true;
-        }
-     }
-   for(int i = 0; i < OrdersTotal(); i++)
-     {
-      ulong ticket = OrderGetTicket(i);
-      if(OrderSelect(ticket)
-         && OrderGetInteger(ORDER_MAGIC) == InpMagicNumber
-         && OrderGetString(ORDER_SYMBOL) == brokerSymbol)
-        {
-         Print("HasOpenExposure(", brokerSymbol, "): blocked by pending ORDER ticket ", ticket,
-               " type=", EnumToString((ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)));
-         return true;
-        }
+      if(!PositionSelectByTicket(ticket) || PositionGetString(POSITION_SYMBOL) != brokerSymbol) continue;
+      long m = PositionGetInteger(POSITION_MAGIC);
+      if(m == magic || (!hedging && IsOurMagic(m))) return true;
      }
    return false;
+  }
+
+bool TryEnterLong(string botSymbol, int setupIdx, string block)
+  {
+   string setup = LongSetups[setupIdx];
+   string sym   = BrokerSymbolFor(botSymbol);
+   long   magic = InpMagicNumber + 1 + setupIdx;
+   if(!SymbolSelect(sym, true))
+     {
+      Print("Cannot select symbol ", sym, " (", botSymbol, ") -- check the InpSymbolMap_* inputs. Signal skipped.");
+      return true;
+     }
+   if(HasLong(sym, magic)) { Print("Skipping ", botSymbol, " ", setup, ": trade already open."); return true; }
+
+   double entry = JsonNum(block, "entry_price");
+   double sl    = JsonNum(block, "stop_loss");
+   double tp1   = JsonNum(block, "tp1");
+   double tp2   = JsonNum(block, "tp2");
+   double trig  = JsonNum(block, "sl_lock_trigger");
+   double lock  = JsonNum(block, "sl_lock_to");
+   if(JsonStr(block, "direction") != "LONG" || sl <= 0 || entry <= sl || lock <= entry || trig <= lock || tp1 <= trig || tp2 <= tp1)
+     {
+      Print("Bad ", setup, " signal for ", botSymbol, ", skipped: ", block);
+      return true;
+     }
+
+   double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   if(ask <= 0) return false;   // no quote yet
+   double drift = (ask - entry) / (entry - sl);
+   if(MathAbs(drift) > InpMaxEntryDriftR)
+     {
+      Print("Skipping ", botSymbol, " ", setup, ": price ", ask, " is ", DoubleToString(drift, 2), "R from the signal price ", entry);
+      return true;
+     }
+
+   double lots = ComputeLotSize(botSymbol, sym, ask - sl);
+   if(lots <= 0) { Print("No valid lot size for ", botSymbol, " ", setup); return true; }
+
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   trade.SetExpertMagicNumber(magic);
+   trade.SetDeviationInPoints(InpMaxSlippagePts);
+   trade.SetTypeFillingBySymbol(sym);
+   bool ok   = trade.Buy(lots, sym, 0, NormalizeDouble(sl, digits), NormalizeDouble(tp2, digits), "ftmo_ea_" + setup);
+   uint code = trade.ResultRetcode();
+   trade.SetExpertMagicNumber(InpMagicNumber);
+   if(code == TRADE_RETCODE_MARKET_CLOSED) return false;
+   if(!ok || (code != TRADE_RETCODE_DONE && code != TRADE_RETCODE_DONE_PARTIAL))
+     {
+      Print("Buy failed for ", botSymbol, " ", setup, ": ", trade.ResultRetcodeDescription(), " -- signal skipped.");
+      return true;
+     }
+
+   string id = (string)trade.ResultOrder();   // = position ticket for a new market position
+   GlobalVariableSet("ftmo_ea_n_tp1_"  + id, tp1);
+   GlobalVariableSet("ftmo_ea_n_trig_" + id, trig);
+   GlobalVariableSet("ftmo_ea_n_lock_" + id, lock);
+   GlobalVariablesFlush();
+   Print("Bought ", setup, " ", sym, " lots=", lots, " @ ", ask, " stop=", sl, " half at ", tp1, " rest at ", tp2, " ticket=", id);
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Long setups: stop to +1R once 2R trades, half off at 3R.           |
+//| The stop and the 10R target sit at the broker.                    |
+//+------------------------------------------------------------------+
+void ManageLongs()
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(!PositionSelectByTicket(ticket)) continue;
+      long magic = PositionGetInteger(POSITION_MAGIC);
+      if(magic != InpMagicNumber + 1 && magic != InpMagicNumber + 2) continue;
+
+      string id = (string)ticket;
+      if(!GlobalVariableCheck("ftmo_ea_n_tp1_" + id) || !GlobalVariableCheck("ftmo_ea_n_trig_" + id) || !GlobalVariableCheck("ftmo_ea_n_lock_" + id))
+        {
+         Print("*** Ticket ", id, " has no saved levels: only its broker stop and target are working. Manage it by hand. ***");
+         continue;
+        }
+      double tp1  = GlobalVariableGet("ftmo_ea_n_tp1_"  + id);
+      double trig = GlobalVariableGet("ftmo_ea_n_trig_" + id);
+      double lock = GlobalVariableGet("ftmo_ea_n_lock_" + id);
+      string sym  = PositionGetString(POSITION_SYMBOL);
+      double bid  = SymbolInfoDouble(sym, SYMBOL_BID);
+      double vol  = PositionGetDouble(POSITION_VOLUME);
+      double sl   = PositionGetDouble(POSITION_SL);
+      double tp   = PositionGetDouble(POSITION_TP);
+      if(bid <= 0) continue;
+
+      // Remember that a level traded, so a failed order is tried again next time.
+      // Reading the flags also keeps MT5 from deleting them after 4 idle weeks.
+      string dueKey = "ftmo_ea_n_due_" + id, halfKey = "ftmo_ea_n_half_" + id;
+      if(bid >= trig && !GlobalVariableCheck(dueKey)) GlobalVariableSet(dueKey, 1);
+      bool due    = GlobalVariableCheck(dueKey)  && GlobalVariableGet(dueKey)  == 1;
+      bool halved = GlobalVariableCheck(halfKey) && GlobalVariableGet(halfKey) == 1;
+
+      if(!halved && bid >= tp1)
+        {
+         double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+         double vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+         if(step <= 0) step = 0.01;
+         double half = NormalizeDouble(MathFloor(vol * 0.5 / step + 1e-9) * step, 2);
+         if(half < vmin - 1e-9)   // smallest lot cannot be split: take the whole trade at 3R
+           {
+            if(trade.PositionClose(ticket)) Print(sym, " ticket ", id, ": 3R reached, lot too small to split, closed in full.");
+            continue;
+           }
+         if(trade.PositionClosePartial(ticket, half))
+           {
+            GlobalVariableSet(halfKey, 1);
+            Print(sym, " ticket ", id, ": 3R reached, closed ", half, " of ", vol, " lots.");
+           }
+         else
+            Print(sym, " ticket ", id, ": half close failed: ", trade.ResultRetcodeDescription());
+        }
+
+      if(due)
+        {
+         double newSL = NormalizeDouble(lock, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS));
+         if(sl >= newSL - SymbolInfoDouble(sym, SYMBOL_POINT) / 2) continue;   // already there
+         if(bid <= newSL)         // price fell back before the stop could be moved
+           {
+            if(trade.PositionClose(ticket)) Print(sym, " ticket ", id, ": back at +1R before the stop moved, closed.");
+           }
+         else if(trade.PositionModify(ticket, newSL, tp))
+            Print(sym, " ticket ", id, ": 2R reached, stop moved to ", newSL, " (+1R).");
+         else
+            Print(sym, " ticket ", id, ": stop move failed: ", trade.ResultRetcodeDescription());
+        }
+     }
   }
 
 //+------------------------------------------------------------------+
@@ -521,15 +482,11 @@ bool HasOpenExposure(string brokerSymbol)
 //| forex, indices, metals, oil and crypto without per-instrument     |
 //| hardcoded pip values.                                             |
 //+------------------------------------------------------------------+
-double ComputeLotSize(string botSymbol, string brokerSymbol, double slDistance, string setup)
+double ComputeLotSize(string botSymbol, string brokerSymbol, double slDistance)
   {
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
 
-   // Flat risk on every symbol since v7 (2026-09-28, user call) -- the
-   // 2026-08-25 US100/US500 2x bump is removed. Mid Continuation is a
-   // smaller range play and risks half (0.25% at the 0.5% default).
-   double riskPct   = (setup == "mid_cont") ? InpRiskPercent * 0.5 : InpRiskPercent;
-   double riskMoney = balance * riskPct / 100.0;
+   double riskMoney = balance * InpRiskPercent / 100.0;
 
    double tickValue = SymbolInfoDouble(brokerSymbol, SYMBOL_TRADE_TICK_VALUE);
    double tickSize  = SymbolInfoDouble(brokerSymbol, SYMBOL_TRADE_TICK_SIZE);
@@ -571,54 +528,7 @@ double ComputeLotSize(string botSymbol, string brokerSymbol, double slDistance, 
   }
 
 //+------------------------------------------------------------------+
-//| v7 range_rev SL lock: once live price reaches the trigger R (1:2),|
-//| move the SL to the lock R (1:1) one time. Broker TP (1:3) stays.  |
-//+------------------------------------------------------------------+
-void ManageSlLocks()
-  {
-   for(int i = 0; i < PositionsTotal(); i++)
-     {
-      ulong ticket = PositionGetTicket(i);
-      if(!PositionSelectByTicket(ticket)) continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
-
-      string trigKey = "ftmo_ea_locktrig_" + (string)ticket;
-      string doneKey = "ftmo_ea_lockdone_" + (string)ticket;
-      if(!GlobalVariableCheck(trigKey) || GlobalVariableCheck(doneKey)) continue;
-
-      string sym   = PositionGetString(POSITION_SYMBOL);
-      bool isLong  = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
-      double entry = PositionGetDouble(POSITION_PRICE_OPEN);
-      double curSL = PositionGetDouble(POSITION_SL);
-      double curTP = PositionGetDouble(POSITION_TP);
-
-      // Original SL = the SL on the first pass (nothing else moves a range_rev SL).
-      string origKey = "ftmo_ea_lockorig_" + (string)ticket;
-      if(!GlobalVariableCheck(origKey)) GlobalVariableSet(origKey, curSL);
-      double R = MathAbs(entry - GlobalVariableGet(origKey));
-      if(R <= 0) continue;
-
-      double trigR = GlobalVariableGet(trigKey);
-      double toR   = GlobalVariableCheck("ftmo_ea_lockto_" + (string)ticket) ? GlobalVariableGet("ftmo_ea_lockto_" + (string)ticket) : 1.0;
-      double price = isLong ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
-      double profitR = isLong ? (price - entry) / R : (entry - price) / R;
-      if(profitR < trigR) continue;
-
-      int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-      double newSL = NormalizeDouble(isLong ? entry + toR * R : entry - toR * R, digits);
-      if(trade.PositionModify(ticket, newSL, curTP))
-        {
-         GlobalVariableSet(doneKey, 1);
-         Print("SL lock: ", sym, " ticket ", ticket, " reached ", DoubleToString(profitR, 2),
-               "R, SL moved to ", newSL, " (", DoubleToString(toR, 2), "R)");
-        }
-      else
-         Print("SL lock modify failed for ticket ", ticket, ": ", trade.ResultRetcodeDescription());
-     }
-  }
-
-//+------------------------------------------------------------------+
-//| v7 time exit: close a position once InpMaxHoldBars H1 bars have   |
+//| Time exit: close a position    once InpMaxHoldBars H1 bars have   |
 //| opened since its fill (weekends have no bars, so they don't count)|
 //+------------------------------------------------------------------+
 void ManageTimeExits()
@@ -628,7 +538,7 @@ void ManageTimeExits()
      {
       ulong ticket = PositionGetTicket(i);
       if(!PositionSelectByTicket(ticket)) continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic(PositionGetInteger(POSITION_MAGIC))) continue;
 
       string sym      = PositionGetString(POSITION_SYMBOL);
       datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
@@ -639,117 +549,5 @@ void ManageTimeExits()
          Print("Time exit: ", sym, " ticket ", ticket, " closed after ", held, " H1 bars");
       else
          Print("Time exit close failed for ticket ", ticket, ": ", trade.ResultRetcodeDescription());
-     }
-  }
-
-//+------------------------------------------------------------------+
-//| Local exit management: TP1 partial close + breakeven + trailing.  |
-//| Runs every OnTimer(); never depends on the server.                |
-//+------------------------------------------------------------------+
-void ManageOpenPositions()
-  {
-   for(int i = 0; i < PositionsTotal(); i++)
-     {
-      ulong ticket = PositionGetTicket(i);
-      if(!PositionSelectByTicket(ticket)) continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
-
-      string sym   = PositionGetString(POSITION_SYMBOL);
-      bool isLong  = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
-      double entry = PositionGetDouble(POSITION_PRICE_OPEN);
-      double curSL = PositionGetDouble(POSITION_SL);
-      double curTP = PositionGetDouble(POSITION_TP);
-      double vol   = PositionGetDouble(POSITION_VOLUME);
-      double bid   = SymbolInfoDouble(sym, SYMBOL_BID);
-      double ask   = SymbolInfoDouble(sym, SYMBOL_ASK);
-      double exitPrice = isLong ? bid : ask; // price we'd realize on a close right now
-
-      string tp1Key = "ftmo_ea_tp1_" + (string)ticket;
-      if(!GlobalVariableCheck(tp1Key)) continue; // not one of ours / not yet initialized
-      double tp1 = GlobalVariableGet(tp1Key);
-
-      string phaseKey = "ftmo_ea_phase_" + (string)ticket;
-      string origSlKey = "ftmo_ea_origsl_" + (string)ticket;
-      string peakKey   = "ftmo_ea_peak_" + (string)ticket;
-
-      int phase = GlobalVariableCheck(phaseKey) ? (int)GlobalVariableGet(phaseKey) : 0;
-      double origSL = GlobalVariableCheck(origSlKey) ? GlobalVariableGet(origSlKey) : curSL;
-      if(!GlobalVariableCheck(origSlKey)) GlobalVariableSet(origSlKey, origSL);
-
-      int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-
-      if(phase == 0)
-        {
-         bool tp1Hit = isLong ? (bid >= tp1) : (ask <= tp1);
-         if(!tp1Hit) continue;
-
-         string pctKey = "ftmo_ea_tp1pct_" + (string)ticket;
-         double frac   = GlobalVariableCheck(pctKey) ? GlobalVariableGet(pctKey) : 0.5;
-         double volMin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
-         double volStep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
-         if(volStep <= 0) volStep = 0.01;
-         double closeVol = NormalizeDouble(MathFloor(vol * frac / volStep + 1e-9) * volStep, 2);
-         // range_rev: if the runner left over would be below the broker's min
-         // lot, TP1 closes the whole position (TP1 is the main target).
-         if(frac > 0.5 && vol - closeVol < volMin - 1e-9)
-           {
-            trade.PositionClose(ticket);
-            continue;
-           }
-         if(closeVol >= volMin && closeVol < vol)
-           {
-            trade.PositionClosePartial(ticket, closeVol);
-           }
-
-         // range_rev runner: make sure the SL is at the 1:1 lock (normally already
-         // there from ManageSlLocks at 1:2; covers a gap straight through to TP1).
-         string lockToKey = "ftmo_ea_lockto_" + (string)ticket;
-         if(GlobalVariableCheck(pctKey) && GlobalVariableCheck(lockToKey))
-           {
-            string lockOrigKey = "ftmo_ea_lockorig_" + (string)ticket;
-            double R0 = MathAbs(entry - (GlobalVariableCheck(lockOrigKey) ? GlobalVariableGet(lockOrigKey) : origSL));
-            double lockSL = NormalizeDouble(isLong ? entry + GlobalVariableGet(lockToKey) * R0 : entry - GlobalVariableGet(lockToKey) * R0, digits);
-            bool tighter = isLong ? (lockSL > curSL) : (lockSL < curSL);
-            if(R0 > 0 && tighter && trade.PositionModify(ticket, lockSL, curTP))
-               GlobalVariableSet("ftmo_ea_lockdone_" + (string)ticket, 1);
-           }
-
-         if(InpBreakevenAtTP1)
-           {
-            double breakeven = NormalizeDouble(entry, digits);
-            trade.PositionModify(ticket, breakeven, curTP); // keep tp2 as broker TP unchanged
-           }
-
-         GlobalVariableSet(phaseKey, 1);
-         GlobalVariableSet(peakKey, exitPrice);
-         continue;
-        }
-
-      // phase 1: trailing
-      if(!InpTrailEnabled) continue;
-      double peak = GlobalVariableCheck(peakKey) ? GlobalVariableGet(peakKey) : exitPrice;
-      if(isLong && exitPrice > peak) { peak = exitPrice; GlobalVariableSet(peakKey, peak); }
-      if(!isLong && exitPrice < peak) { peak = exitPrice; GlobalVariableSet(peakKey, peak); }
-
-      double R = MathAbs(entry - origSL);
-      if(R <= 0) continue;
-      double profitR = isLong ? (peak - entry) / R : (entry - peak) / R;
-
-      // SL stays at breakeven (set at TP1, below) until peak actually reaches
-      // 1.5R -- do NOT lock to 1R just because profitR crossed 1.0R, since
-      // peak is initialized to the TP1 fill price itself, so profitR is
-      // already ~1.0R the moment this phase begins. Locking there put the SL
-      // right at the current market price the instant TP1 fired, so ordinary
-      // tick noise stopped the remaining 50% out at ~1R almost every time,
-      // before price ever got a chance to prove it could reach 1.5R -- unlike
-      // Pine's paper-side logic, which leaves it at breakeven through that
-      // whole 1.0R-1.5R window. Found + fixed 2026-09-11.
-      double newSL = curSL;
-      if(profitR >= InpTrailArmR)
-         newSL = isLong ? peak - InpTrailGapR * R : peak + InpTrailGapR * R;
-
-      newSL = NormalizeDouble(newSL, digits);
-      bool improves = isLong ? (newSL > curSL) : (newSL < curSL);
-      if(improves) trade.PositionModify(ticket, newSL, curTP);
      }
   }
