@@ -319,17 +319,18 @@ def calendar():
 # Schedule published annually by the Fed — update each December for the next year.
 # Rate field: update manually after each FOMC decision.
 
-_FOMC_RATE = "3.50–3.75%"
+_FOMC_RATE = "4.00–4.25%"
 
-_FOMC_2026 = [
-    {"dates": "Jan 27–28", "decision": "2026-01-28", "projections": False, "outcome": "HOLD"},
-    {"dates": "Mar 17–18", "decision": "2026-03-18", "projections": True,  "outcome": "HOLD"},
-    {"dates": "Apr 28–29", "decision": "2026-04-29", "projections": False, "outcome": "HOLD"},
-    {"dates": "Jun 16–17", "decision": "2026-06-17", "projections": True,  "outcome": "HOLD"},
-    {"dates": "Jul 28–29", "decision": "2026-07-29", "projections": False, "outcome": None},
-    {"dates": "Sep 15–16", "decision": "2026-09-16", "projections": True,  "outcome": None},
-    {"dates": "Oct 27–28", "decision": "2026-10-28", "projections": False, "outcome": None},
-    {"dates": "Dec 8–9",   "decision": "2026-12-09", "projections": True,  "outcome": None},
+_FOMC_MEETINGS = [
+    {"dates": "Dec 8–9", "decision": "2026-12-09", "projections": True, "outcome": "HIKE"},
+    {"dates": "Jan 26–27", "decision": "2027-01-27", "projections": False, "outcome": None},
+    {"dates": "Mar 16–17", "decision": "2027-03-17", "projections": True, "outcome": None},
+    {"dates": "Apr 27–28", "decision": "2027-04-28", "projections": False, "outcome": None},
+    {"dates": "Jun 8–9", "decision": "2027-06-09", "projections": True, "outcome": None},
+    {"dates": "Jul 27–28", "decision": "2027-07-28", "projections": False, "outcome": None},
+    {"dates": "Sep 14–15", "decision": "2027-09-15", "projections": True, "outcome": None},
+    {"dates": "Oct 26–27", "decision": "2027-10-27", "projections": False, "outcome": None},
+    {"dates": "Nov 16–17", "decision": "2027-11-17", "projections": True, "outcome": None},
 ]
 
 @app.route("/fomc", methods=["GET"])
@@ -338,7 +339,7 @@ def fomc():
     today = _date.today().isoformat()
     meetings = []
     next_found = False
-    for m in _FOMC_2026:
+    for m in _FOMC_MEETINGS:
         is_past = m["decision"] < today
         is_next = not is_past and not next_found
         if is_next:

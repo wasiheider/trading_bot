@@ -359,7 +359,7 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
         <div class="row"><span class="rl">Risk</span><span class="rv" style="color:var(--t2)">0.5% per trade · FTMO EA stops at $450 a day or $900 in total</span></div>
         <div class="row"><span class="rl">Both setups</span><span class="rv" style="color:var(--t2)">US100 · US500 · US30 · XAUUSD · XAGUSD · BTCUSD · USDJPY · GBPUSD</span></div>
         <div class="row"><span class="rl">Higher Low only</span><span class="rv" style="color:var(--t2)">USOIL · USDCAD · NZDUSD · EURNZD · EURJPY · GBPJPY</span></div>
-        <div class="row"><span class="rl">Script</span><span class="rv" style="color:var(--t3)">pine_script_2027.pine · 1H charts · OANDA prices</span></div>
+        <div class="row"><span class="rl">Script</span><span class="rv" style="color:var(--t3)">pine_script_2027.pine · 1H charts · FTMO .SIM prices (EURJPY: OANDA)</span></div>
       </div>
     </div>
   </div>
@@ -503,10 +503,11 @@ async function fetchFOMC() {
 fetchFOMC();
 setInterval(fetchFOMC, 3600000);
 
-// ── NFP — first Friday of each month, calculated client-side ────────────────
+// ── NFP — first Friday of each month (Jan 8 when that is New Year's Day) ────
 function firstFridayOfMonth(year, month) {
   const d = new Date(year, month, 1);
   while (d.getDay() !== 5) d.setDate(d.getDate() + 1);
+  if (month === 0 && d.getDate() === 1) d.setDate(8);  // New Year's Day: released a week later
   return d;
 }
 
